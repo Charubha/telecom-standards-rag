@@ -37,7 +37,7 @@ def test_chunk_section_text_adds_overlap_when_long():
 
 
 def test_corpus_loads_both_v17_and_v18_with_distinct_keys():
-    corpus = load_corpus(Path("data/corpus"))
+    corpus = load_corpus(Path("data/summaries"))
     keys = {doc_version_key(meta) for meta, _ in corpus}
     assert "3GPP-TS-38.300::v17.4.0" in keys
     assert "3GPP-TS-38.300::v18.0.0" in keys
@@ -46,7 +46,7 @@ def test_corpus_loads_both_v17_and_v18_with_distinct_keys():
 
 def test_index_manifest_incremental_status(tmp_path):
     manifest = IndexManifest(tmp_path / "manifest.json")
-    corpus = load_corpus(Path("data/corpus"))
+    corpus = load_corpus(Path("data/summaries"))
     meta, chunks = corpus[0]
 
     assert manifest.classify(meta) == "added"

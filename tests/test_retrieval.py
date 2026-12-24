@@ -21,7 +21,7 @@ def test_tokenize_preserves_telecom_codes():
 
 
 def test_rrf_boosts_chunks_found_by_both_retrievers():
-    corpus = load_corpus(Path("data/corpus"))
+    corpus = load_corpus(Path("data/summaries"))
     chunks = corpus[0][1]
     c0, c1, c2 = chunks[0], chunks[1], chunks[2]
 
@@ -32,7 +32,7 @@ def test_rrf_boosts_chunks_found_by_both_retrievers():
 
 
 def test_hybrid_retriever_filters_by_version(tmp_path):
-    corpus = load_corpus(Path("data/corpus"))
+    corpus = load_corpus(Path("data/summaries"))
     all_chunks = [c for _, chunks in corpus for c in chunks]
 
     retriever = HybridRetriever(

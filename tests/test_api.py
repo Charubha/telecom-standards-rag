@@ -10,7 +10,7 @@ from app.main import create_app
 
 def _make_test_settings(tmp_path: Path) -> Settings:
     return Settings(
-        corpus_dir=Path("data/corpus"),
+        corpus_dir=Path("data/summaries"),
         qdrant_path=tmp_path / "qdrant",
         index_manifest_path=tmp_path / "manifest.json",
         use_offline_embedder=True,

@@ -38,6 +38,7 @@ def matches_expected_chunk(item_label: str, expected_doc_id: str | None, expecte
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Evaluate telecom RAG retrieval and grounding.")
+    parser.add_argument("--corpus-dir", default="data/summaries", help="Path to corpus folder.")
     parser.add_argument("--eval-file", default="data/eval_set.jsonl")
     parser.add_argument("--output", default="eval_results/latest.json")
     parser.add_argument("--top-k", type=int, default=4)
@@ -48,6 +49,7 @@ def main() -> None:
     # Keep offline and neural evaluation indexes separate so dimensions/embeddings never clash.
     suffix = "offline" if args.offline else "neural"
     cfg_kwargs = {
+        "corpus_dir": Path(args.corpus_dir),
         "qdrant_path": Path(f"storage/eval_{suffix}_qdrant"),
         "index_manifest_path": Path(f"storage/eval_{suffix}_manifest.json"),
         "use_offline_embedder": args.offline,

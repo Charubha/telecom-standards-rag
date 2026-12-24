@@ -1,12 +1,8 @@
-# Sample Telecom Standards Corpus
+# Search Corpus
 
-These Markdown files are **concise technical reference summaries** modeled after publicly discussed concepts in:
-- **3GPP TS 38.300** (NR and NG-RAN Overall Description) — v17.4.0 (Release 17) and v18.0.0 (Release 18) to demonstrate **versioned metadata and incremental indexing**.
-- **3GPP TS 38.331** (NR Radio Resource Control / RRC) — v17.5.0
-- **3GPP TS 23.501** (5G System Architecture / 5GC) — v17.8.0
-- **Samsung Research 6G Vision White Paper** (Next Hyper-Connected Experience for All) — v1.0
-- **Samsung Research 6G Spectrum White Paper** (Expanding the Frequency Horizon) — v1.1
+This folder holds the locally downloaded **Samsung 6G white paper PDF** (`The_Next_Hyper-connected_Experience_for_All.pdf`), which is the active search corpus for this service.
 
-They are intentionally written as educational/demo summaries (not verbatim copies of copyrighted specification PDFs) so this repository is clean, legal, fast to index, and 100% reproducible.
+- **Not committed to Git:** `data/corpus/*.pdf` is excluded in `.gitignore`, so a fresh clone or download does not contain the PDF. Download the Samsung 6G white paper PDF yourself and place it in this folder before running ingestion (`python scripts/ingest_sample.py` or `POST /ingest`).
+- **AI-written summaries:** The older educational Markdown summaries (`ts_38_300_v17.md`, `ts_38_300_v18.md`, `ts_38_331_v17.md`, `ts_23_501_v17.md`, `samsung_6g_vision_v1.md`, `samsung_6g_spectrum_v1.md`) have been moved to `data/summaries/`. They are kept for the automated tests and `scripts/evaluate.py`, and are not part of the active search corpus.
 
-You can also drop official public `.md`, `.txt`, or `.pdf` files directly into this folder and run the ingestion script to index them.
+You can also drop additional `.md`, `.txt`, or `.pdf` files into this folder and re-run ingestion to index them.

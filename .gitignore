@@ -25,3 +25,5 @@ eval_results/
 .DS_Store
 Thumbs.db
 .vscode/
+
+data/corpus/*.pdf
