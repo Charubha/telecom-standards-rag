@@ -103,6 +103,25 @@ def test_generate_with_cloudflare_handles_abstain():
     assert abstained is True
     assert text == ABSTENTION_MESSAGE
 
+    trailing_payload = {
+        "choices": [
+            {
+                "message": {
+                    "content": "The specific states are not listed in the excerpts.\n\nABSTAIN"
+                }
+            }
+        ]
+    }
+    with patch("app.cloudflare.httpx.post", return_value=_mock_response(trailing_payload)):
+        text, abstained = generate_with_cloudflare(
+            question="Unrelated?",
+            retrieved=_sample_retrieved(),
+            account_id="acct-123",
+            api_token="tok-abc",
+        )
+    assert abstained is True
+    assert text == ABSTENTION_MESSAGE
+
 
 def _mock_http_status(status_code: int, payload: dict) -> MagicMock:
     resp = MagicMock()

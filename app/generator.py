@@ -168,6 +168,17 @@ def _build_grounding_prompt(question: str, retrieved: list[RetrievedChunk]) -> s
     )
 
 
+def _is_llm_abstention(text: str) -> bool:
+    """Detect empty output or an ABSTAIN marker at the start or standalone final line."""
+    cleaned = text.strip()
+    if not cleaned:
+        return True
+    if cleaned.upper().startswith("ABSTAIN"):
+        return True
+    last_line = cleaned.splitlines()[-1].strip().strip(".*_`").upper()
+    return last_line == "ABSTAIN"
+
+
 def generate_with_gemini(
     question: str,
     retrieved: list[RetrievedChunk],
@@ -209,7 +220,7 @@ def generate_with_gemini(
         .get("text", "")
         .strip()
     )
-    if not text or text.upper().startswith("ABSTAIN"):
+    if _is_llm_abstention(text):
         return ABSTENTION_MESSAGE, True
     return text, False
 
@@ -247,7 +258,7 @@ def generate_with_cloudflare(
     message = choices[0].get("message")
     content = message.get("content") if isinstance(message, dict) else None
     text = str(content or "").strip()
-    if not text or text.upper().startswith("ABSTAIN"):
+    if _is_llm_abstention(text):
         return ABSTENTION_MESSAGE, True
     return text, False
 
