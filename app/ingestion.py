@@ -10,10 +10,10 @@ import uuid
 from pathlib import Path
 from typing import Optional
 
+from app.parsers import SUPPORTED_EXTENSIONS, extract_document_text
 from app.schemas import Chunk, DocumentMetadata
 
 HEADING_RE = re.compile(r"^(#{1,4})\s+(.+?)\s*$")
-SUPPORTED_EXTENSIONS = {".md", ".txt", ".pdf"}
 NAMESPACE_UUID = uuid.UUID("7a4b5d10-3830-4679-9abc-1234567890ef")
 
 
@@ -54,24 +54,9 @@ def parse_frontmatter(raw_text: str) -> tuple[dict[str, str], str]:
     return meta, body
 
 
-def _extract_raw_text(file_path: Path) -> str:
-    """Read text from Markdown, TXT, or PDF files."""
-    suffix = file_path.suffix.lower()
-    if suffix in {".md", ".txt"}:
-        return file_path.read_text(encoding="utf-8")
-
-    if suffix == ".pdf":
-        from pypdf import PdfReader  # lazy import keeps pure-text tests lightweight
-
-        reader = PdfReader(str(file_path))
-        pages: list[str] = []
-        for page_num, page in enumerate(reader.pages, start=1):
-            text = (page.extract_text() or "").strip()
-            if text:
-                pages.append(f"# Page {page_num}\n{text}")
-        return "\n\n".join(pages)
-
-    raise ValueError(f"Unsupported file type: {suffix}")
+def _extract_raw_text(file_path: Path, pdf_parser: str = "pymupdf4llm") -> str:
+    """Read text from Markdown, TXT, PDF, or DOCX files."""
+    return extract_document_text(file_path, pdf_parser=pdf_parser)
 
 
 def split_into_sections(body: str) -> list[tuple[str, str]]:
@@ -105,10 +90,38 @@ def split_into_sections(body: str) -> list[tuple[str, str]]:
     return sections
 
 
-def chunk_section_text(
-    text: str, max_chars: int = 900, overlap_chars: int = 120
-) -> list[str]:
-    """Split a long section into overlapping chunks without breaking mid-word."""
+def _is_table_line(line: str) -> bool:
+    stripped = line.strip()
+    return stripped.startswith("|") and stripped.endswith("|")
+
+
+def _split_oversized_table(table_lines: list[str], max_chars: int) -> list[str]:
+    """Split a large Markdown table into chunks while repeating header + separator rows."""
+    if len(table_lines) <= 2:
+        return ["\n".join(table_lines)]
+
+    header = table_lines[:2]
+    header_text = "\n".join(header)
+    chunks: list[str] = []
+    current = list(header)
+    current_len = len(header_text)
+
+    for row in table_lines[2:]:
+        added = len(row) + 1
+        if len(current) > 2 and current_len + added > max_chars:
+            chunks.append("\n".join(current))
+            current = list(header)
+            current_len = len(header_text)
+        current.append(row)
+        current_len += added
+
+    if len(current) > 2:
+        chunks.append("\n".join(current))
+    return chunks
+
+
+def _chunk_prose(text: str, max_chars: int, overlap_chars: int) -> list[str]:
+    """Split prose into overlapping chunks without breaking mid-word."""
     cleaned = text.strip()
     if not cleaned:
         return []
@@ -120,7 +133,6 @@ def chunk_section_text(
     while start < len(cleaned):
         end = min(start + max_chars, len(cleaned))
         if end < len(cleaned):
-            # Prefer breaking on a paragraph or sentence boundary.
             for sep in ("\n\n", "\n", ". ", " "):
                 boundary = cleaned.rfind(sep, start + max_chars // 2, end)
                 if boundary != -1:
@@ -131,8 +143,53 @@ def chunk_section_text(
             chunks.append(piece)
         if end >= len(cleaned):
             break
-        start = max(end - overlap_chars, start + 1)
 
+        next_start = max(end - overlap_chars, start + 1)
+        # Snap overlap start forward to the next whitespace boundary so we never cut mid-word.
+        if next_start > start and next_start < len(cleaned) and not cleaned[next_start - 1].isspace():
+            ws = cleaned.find(" ", next_start, end)
+            if ws != -1:
+                next_start = ws + 1
+        start = next_start
+
+    return chunks
+
+
+def chunk_section_text(
+    text: str, max_chars: int = 900, overlap_chars: int = 120
+) -> list[str]:
+    """Split a section into overlapping chunks while keeping Markdown tables intact."""
+    cleaned = text.strip()
+    if not cleaned:
+        return []
+    if len(cleaned) <= max_chars:
+        return [cleaned]
+
+    lines = cleaned.splitlines()
+    if not any(_is_table_line(line) for line in lines):
+        return _chunk_prose(cleaned, max_chars=max_chars, overlap_chars=overlap_chars)
+
+    # Split into contiguous prose and Markdown table blocks so tables keep their headers.
+    blocks: list[tuple[bool, list[str]]] = []
+    for line in lines:
+        is_tbl = _is_table_line(line)
+        if blocks and blocks[-1][0] == is_tbl:
+            blocks[-1][1].append(line)
+        else:
+            blocks.append((is_tbl, [line]))
+
+    chunks: list[str] = []
+    for is_tbl, block_lines in blocks:
+        block_text = "\n".join(block_lines).strip()
+        if not block_text:
+            continue
+        if is_tbl:
+            if len(block_text) <= max_chars:
+                chunks.append(block_text)
+            else:
+                chunks.extend(_split_oversized_table(block_lines, max_chars=max_chars))
+        else:
+            chunks.extend(_chunk_prose(block_text, max_chars=max_chars, overlap_chars=overlap_chars))
     return chunks
 
 
@@ -140,9 +197,10 @@ def load_and_chunk_file(
     file_path: Path,
     max_chunk_chars: int = 900,
     chunk_overlap_chars: int = 120,
+    pdf_parser: str = "pymupdf4llm",
 ) -> tuple[DocumentMetadata, list[Chunk]]:
     """Parse one standards document into metadata + section-aware chunks."""
-    raw_text = _extract_raw_text(file_path)
+    raw_text = _extract_raw_text(file_path, pdf_parser=pdf_parser)
     content_hash = compute_sha256(raw_text)
     frontmatter, body = parse_frontmatter(raw_text)
 
@@ -195,8 +253,9 @@ def load_corpus(
     corpus_dir: Path,
     max_chunk_chars: int = 900,
     chunk_overlap_chars: int = 120,
+    pdf_parser: str = "pymupdf4llm",
 ) -> list[tuple[DocumentMetadata, list[Chunk]]]:
-    """Load all supported specification files (skipping README.md)."""
+    """Load all supported specification files recursively (skipping README.md)."""
     results: list[tuple[DocumentMetadata, list[Chunk]]] = []
     if not corpus_dir.exists():
         raise FileNotFoundError(f"Corpus directory not found: {corpus_dir}")
@@ -213,6 +272,7 @@ def load_corpus(
                 path,
                 max_chunk_chars=max_chunk_chars,
                 chunk_overlap_chars=chunk_overlap_chars,
+                pdf_parser=pdf_parser,
             )
         )
     return results

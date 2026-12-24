@@ -19,9 +19,10 @@ class Settings(BaseSettings):
     index_manifest_path: Path = Path("storage/index_manifest.json")
     qdrant_collection: str = "telecom_standards"
 
-    # Chunking
+    # Chunking & parsing
     max_chunk_chars: int = 900
     chunk_overlap_chars: int = 120
+    pdf_parser: str = "pymupdf4llm"
 
     # Embeddings & Reranking ("local", "cloudflare", or "offline")
     embedding_backend: str = "local"

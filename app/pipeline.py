@@ -69,6 +69,7 @@ class RAGPipeline:
             target_dir,
             max_chunk_chars=self.config.max_chunk_chars,
             chunk_overlap_chars=self.config.chunk_overlap_chars,
+            pdf_parser=self.config.pdf_parser,
         )
 
         added: list[str] = []
