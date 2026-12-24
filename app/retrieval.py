@@ -189,6 +189,18 @@ class HybridRetriever:
                         field_name=field,
                         field_schema=models.PayloadSchemaType.KEYWORD,
                     )
+            return
+
+        info = self.client.get_collection(self.collection_name)
+        vectors_cfg = info.config.params.vectors
+        existing_dim = getattr(vectors_cfg, "size", None)
+        if existing_dim is not None and int(existing_dim) != int(self.embedder.dimension):
+            raise ValueError(
+                f"Qdrant collection '{self.collection_name}' has vector size {existing_dim}, "
+                f"but embedding model '{self.embedder.model_name}' produces size {self.embedder.dimension}. "
+                "Existing data was not deleted. Use a new QDRANT_COLLECTION name, switch back to a "
+                "matching embedding model, or manually delete/recreate the collection."
+            )
 
     def count_chunks(self) -> int:
         info = self.client.get_collection(self.collection_name)

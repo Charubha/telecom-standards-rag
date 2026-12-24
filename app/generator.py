@@ -6,6 +6,7 @@ import re
 
 import httpx
 
+from app.cloudflare import CloudflareAPIError, post_cloudflare_json
 from app.retrieval import tokenize
 from app.schemas import Citation, RetrievedChunk
 
@@ -158,20 +159,22 @@ def generate_with_cloudflare(
         "temperature": 0.1,
         "max_tokens": 512,
     }
-    response = httpx.post(
-        url,
-        headers={"Authorization": f"Bearer {api_token}"},
-        json=payload,
-        timeout=timeout_seconds,
+    data = post_cloudflare_json(
+        url=url,
+        api_token=api_token,
+        payload=payload,
+        timeout_seconds=timeout_seconds,
+        purpose="chat completion",
+        model_env_var="CLOUDFLARE_MODEL",
     )
-    response.raise_for_status()
-    data = response.json()
-    text = (
-        data.get("choices", [{}])[0]
-        .get("message", {})
-        .get("content", "")
-        .strip()
-    )
+    choices = data.get("choices")
+    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+        raise CloudflareAPIError(
+            "Cloudflare Workers AI chat completion returned no choices."
+        )
+    message = choices[0].get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    text = str(content or "").strip()
     if not text or text.upper().startswith("ABSTAIN"):
         return ABSTENTION_MESSAGE, True
     return text, False

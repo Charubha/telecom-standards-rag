@@ -17,7 +17,6 @@ from app.schemas import IngestResponse, QueryRequest, QueryResponse
 class RAGPipeline:
     def __init__(self, config: Optional[Settings] = None) -> None:
         self.config = config or default_settings
-        self.manifest = IndexManifest(self.config.index_manifest_path)
         self.embedder = build_embedder(
             use_offline=self.config.use_offline_embedder,
             model_name=self.config.embedding_model,
@@ -28,6 +27,23 @@ class RAGPipeline:
             cloudflare_model=self.config.cloudflare_embedding_model,
             cloudflare_dim=self.config.cloudflare_embedding_dim,
             timeout_seconds=self.config.llm_timeout_seconds,
+        )
+        resolved_embed_backend = (
+            "offline"
+            if self.config.use_offline_embedder
+            else self.config.embedding_backend.lower()
+        )
+        qdrant_url = self.config.qdrant_url.strip().rstrip("/")
+        self.index_target: dict[str, object] = {
+            "qdrant_target": qdrant_url if qdrant_url else str(self.config.qdrant_path.resolve()),
+            "collection": self.config.qdrant_collection,
+            "embedding_backend": resolved_embed_backend,
+            "embedding_model": self.embedder.model_name,
+            "embedding_dim": self.embedder.dimension,
+        }
+        self.manifest = IndexManifest(
+            self.config.index_manifest_path,
+            expected_target=self.index_target,
         )
         self.reranker = build_reranker(
             use_offline=self.config.use_offline_embedder,
@@ -60,9 +76,14 @@ class RAGPipeline:
         skipped: list[str] = []
         chunks_indexed = 0
         changed = False
+        store_was_empty = self.retriever.count_chunks() == 0
 
         for meta, chunks in docs:
-            status = self.manifest.classify(meta, force=force_reindex)
+            status = (
+                "added"
+                if store_was_empty
+                else self.manifest.classify(meta, force=force_reindex)
+            )
             label = f"{meta.doc_id} v{meta.version}"
             if status == "unchanged":
                 skipped.append(label)

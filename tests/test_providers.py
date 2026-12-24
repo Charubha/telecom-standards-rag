@@ -6,8 +6,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import httpx
 import pytest
 
+from app.cloudflare import CloudflareAPIError
 from app.embeddings import CloudflareEmbedder, OfflineHashEmbedder, build_embedder
 from app.generator import ABSTENTION_MESSAGE, generate_answer, generate_with_cloudflare
 from app.retrieval import HybridRetriever, LexicalOverlapReranker
@@ -33,6 +35,7 @@ def _sample_retrieved() -> list[RetrievedChunk]:
 
 def _mock_response(payload: dict) -> MagicMock:
     resp = MagicMock()
+    resp.status_code = 200
     resp.raise_for_status.return_value = None
     resp.json.return_value = payload
     return resp
@@ -40,7 +43,7 @@ def _mock_response(payload: dict) -> MagicMock:
 
 def test_cloudflare_embedder_normalizes_vectors_and_validates_dim():
     mock_payload = {"success": True, "result": {"shape": [1, 4], "data": [[3.0, 4.0, 0.0, 0.0]]}}
-    with patch("app.embeddings.httpx.post", return_value=_mock_response(mock_payload)) as post:
+    with patch("app.cloudflare.httpx.post", return_value=_mock_response(mock_payload)) as post:
         embedder = build_embedder(
             backend="cloudflare",
             cloudflare_account_id="acct-123",
@@ -60,7 +63,7 @@ def test_cloudflare_embedder_normalizes_vectors_and_validates_dim():
 
 def test_cloudflare_embedder_raises_on_dim_mismatch():
     mock_payload = {"success": True, "result": {"shape": [1, 2], "data": [[1.0, 0.0]]}}
-    with patch("app.embeddings.httpx.post", return_value=_mock_response(mock_payload)):
+    with patch("app.cloudflare.httpx.post", return_value=_mock_response(mock_payload)):
         embedder = CloudflareEmbedder("acct-123", "tok-abc", dimension=768)
         with pytest.raises(ValueError, match="CLOUDFLARE_EMBEDDING_DIM=2"):
             embedder.embed_texts(["hello"])
@@ -70,7 +73,7 @@ def test_generate_with_cloudflare_and_auto_routing():
     mock_payload = {
         "choices": [{"message": {"content": "6G targets 1,000 Gbps [SAMSUNG-6G v1.0 | Page 1]."}}]
     }
-    with patch("app.generator.httpx.post", return_value=_mock_response(mock_payload)) as post:
+    with patch("app.cloudflare.httpx.post", return_value=_mock_response(mock_payload)) as post:
         ans, abstained, citations, backend = generate_answer(
             question="What peak data rate does 6G target?",
             retrieved=_sample_retrieved(),
@@ -90,7 +93,7 @@ def test_generate_with_cloudflare_and_auto_routing():
 
 def test_generate_with_cloudflare_handles_abstain():
     mock_payload = {"choices": [{"message": {"content": "ABSTAIN"}}]}
-    with patch("app.generator.httpx.post", return_value=_mock_response(mock_payload)):
+    with patch("app.cloudflare.httpx.post", return_value=_mock_response(mock_payload)):
         text, abstained = generate_with_cloudflare(
             question="Unrelated?",
             retrieved=_sample_retrieved(),
@@ -99,6 +102,105 @@ def test_generate_with_cloudflare_handles_abstain():
         )
     assert abstained is True
     assert text == ABSTENTION_MESSAGE
+
+
+def _mock_http_status(status_code: int, payload: dict) -> MagicMock:
+    resp = MagicMock()
+    resp.status_code = status_code
+    resp.json.return_value = payload
+    resp.text = str(payload)
+    return resp
+
+
+@pytest.mark.parametrize(
+    ("status_code", "payload", "expected_substr"),
+    [
+        (401, {"errors": [{"message": "Invalid token"}]}, "authentication failed"),
+        (
+            410,
+            {"errors": [{"message": "Model deprecated", "code": 5028}]},
+            "CLOUDFLARE_MODEL",
+        ),
+        (429, {"errors": [{"message": "Rate limited"}]}, "rate limit"),
+    ],
+)
+def test_cloudflare_llm_errors_return_clear_messages_without_token(
+    status_code: int, payload: dict, expected_substr: str
+):
+    secret = "tok-super-secret"
+    with patch("app.cloudflare.httpx.post", return_value=_mock_http_status(status_code, payload)):
+        with pytest.raises(CloudflareAPIError) as exc_info:
+            generate_with_cloudflare(
+                question="What is 6G?",
+                retrieved=_sample_retrieved(),
+                account_id="acct-123",
+                api_token=secret,
+            )
+    assert expected_substr in str(exc_info.value)
+    assert secret not in str(exc_info.value)
+    assert exc_info.value.status_code == 502
+
+
+def test_cloudflare_timeout_and_connect_errors():
+    secret = "tok-super-secret"
+    with patch("app.cloudflare.httpx.post", side_effect=httpx.TimeoutException("slow")):
+        with pytest.raises(CloudflareAPIError, match="timed out") as exc_info:
+            generate_with_cloudflare(
+                question="What is 6G?",
+                retrieved=_sample_retrieved(),
+                account_id="acct-123",
+                api_token=secret,
+            )
+    assert exc_info.value.status_code == 504
+    assert secret not in str(exc_info.value)
+
+    with patch("app.cloudflare.httpx.post", side_effect=httpx.ConnectError("offline")):
+        embedder = CloudflareEmbedder("acct-123", secret, dimension=4)
+        with pytest.raises(CloudflareAPIError, match="Could not reach Cloudflare") as exc_info:
+            embedder.embed_texts(["hello"])
+    assert exc_info.value.status_code == 502
+    assert secret not in str(exc_info.value)
+
+
+def test_cloudflare_embedder_handles_success_false():
+    secret = "tok-super-secret"
+    payload = {"success": False, "errors": [{"message": "Quota exceeded"}]}
+    with patch("app.cloudflare.httpx.post", return_value=_mock_http_status(200, payload)):
+        embedder = CloudflareEmbedder("acct-123", secret, dimension=4)
+        with pytest.raises(CloudflareAPIError, match="Quota exceeded"):
+            embedder.embed_texts(["hello"])
+
+
+def test_hybrid_retriever_rejects_vector_size_mismatch_without_deleting(tmp_path: Path):
+    qdrant_dir = tmp_path / "qdrant"
+    sample_chunk = _sample_retrieved()[0].chunk
+    first = HybridRetriever(
+        qdrant_path=qdrant_dir,
+        collection_name="dim_test",
+        embedder=OfflineHashEmbedder(dimension=384),
+        reranker=LexicalOverlapReranker(),
+    )
+    first.upsert_chunks([sample_chunk])
+    assert first.count_chunks() == 1
+    first.close()
+
+    with pytest.raises(ValueError, match="vector size 384.*size 768.*not deleted"):
+        HybridRetriever(
+            qdrant_path=qdrant_dir,
+            collection_name="dim_test",
+            embedder=OfflineHashEmbedder(dimension=768),
+            reranker=LexicalOverlapReranker(),
+        )
+
+    # Confirm the existing collection and its data remain intact.
+    check = HybridRetriever(
+        qdrant_path=qdrant_dir,
+        collection_name="dim_test",
+        embedder=OfflineHashEmbedder(dimension=384),
+        reranker=LexicalOverlapReranker(),
+    )
+    assert check.count_chunks() == 1
+    check.close()
 
 
 def test_hybrid_retriever_uses_remote_qdrant_url_and_creates_payload_indexes(tmp_path: Path):

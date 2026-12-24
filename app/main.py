@@ -6,8 +6,10 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
 
+from app.cloudflare import CloudflareAPIError
 from app.config import Settings, settings
 from app.pipeline import RAGPipeline
 from app.schemas import IngestRequest, IngestResponse, QueryRequest, QueryResponse
@@ -34,6 +36,10 @@ def create_app(custom_settings: Optional[Settings] = None) -> FastAPI:
         version="1.0.0",
         lifespan=lifespan,
     )
+
+    @app.exception_handler(CloudflareAPIError)
+    async def cloudflare_error_handler(request: Request, exc: CloudflareAPIError) -> JSONResponse:
+        return JSONResponse(status_code=exc.status_code, content={"detail": str(exc)})
 
     def get_pipeline() -> RAGPipeline:
         return app.state.pipeline

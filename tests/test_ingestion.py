@@ -59,3 +59,56 @@ def test_index_manifest_incremental_status(tmp_path):
 
     modified = meta.model_copy(update={"content_hash": "deadbeef"})
     assert reloaded.classify(modified) == "updated"
+
+
+def test_index_manifest_resets_when_target_changes(tmp_path):
+    target_a = {
+        "qdrant_target": str((tmp_path / "qdrant").resolve()),
+        "collection": "col_a",
+        "embedding_backend": "local",
+        "embedding_model": "model-a",
+        "embedding_dim": 384,
+    }
+    manifest_path = tmp_path / "manifest.json"
+    corpus = load_corpus(Path("data/summaries"))
+    meta, chunks = corpus[0]
+
+    manifest = IndexManifest(manifest_path, expected_target=target_a)
+    manifest.record(meta, [c.chunk_id for c in chunks])
+    manifest.save()
+
+    reloaded_same = IndexManifest(manifest_path, expected_target=target_a)
+    assert reloaded_same.classify(meta) == "unchanged"
+
+    for field, new_val in [
+        ("qdrant_target", "https://remote.example.io"),
+        ("collection", "col_b"),
+        ("embedding_backend", "cloudflare"),
+        ("embedding_model", "model-b"),
+        ("embedding_dim", 768),
+    ]:
+        changed = {**target_a, field: new_val}
+        reloaded_changed = IndexManifest(manifest_path, expected_target=changed)
+        assert reloaded_changed.entries == {}
+        assert reloaded_changed.classify(meta) == "added"
+
+
+def test_index_manifest_handles_legacy_flat_format(tmp_path):
+    manifest_path = tmp_path / "manifest.json"
+    corpus = load_corpus(Path("data/summaries"))
+    meta, chunks = corpus[0]
+
+    legacy = IndexManifest(manifest_path)
+    legacy.record(meta, [c.chunk_id for c in chunks])
+    legacy.save()
+
+    target = {
+        "qdrant_target": str((tmp_path / "qdrant").resolve()),
+        "collection": "col_a",
+        "embedding_backend": "offline",
+        "embedding_model": "offline-hash-384",
+        "embedding_dim": 384,
+    }
+    reloaded = IndexManifest(manifest_path, expected_target=target)
+    assert reloaded.entries == {}
+    assert reloaded.classify(meta) == "added"

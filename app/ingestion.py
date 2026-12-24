@@ -225,21 +225,45 @@ def doc_version_key(meta: DocumentMetadata) -> str:
 class IndexManifest:
     """Tracks indexed (doc_id, version) -> SHA-256 hash & chunk IDs for incremental updates."""
 
-    def __init__(self, manifest_path: Path) -> None:
+    def __init__(
+        self,
+        manifest_path: Path,
+        expected_target: Optional[dict[str, object]] = None,
+    ) -> None:
         self.manifest_path = manifest_path
+        self.index_target: Optional[dict[str, object]] = expected_target
         self.entries: dict[str, dict] = {}
         self.load()
 
     def load(self) -> None:
-        if self.manifest_path.exists():
-            self.entries = json.loads(self.manifest_path.read_text(encoding="utf-8"))
-        else:
+        if not self.manifest_path.exists():
             self.entries = {}
+            return
+
+        raw = json.loads(self.manifest_path.read_text(encoding="utf-8"))
+        if isinstance(raw, dict) and "_index_target" in raw and "entries" in raw:
+            stored_target = raw.get("_index_target")
+            raw_entries = raw.get("entries") or {}
+        else:
+            stored_target = None
+            raw_entries = raw if isinstance(raw, dict) else {}
+
+        if self.index_target is not None and stored_target != self.index_target:
+            # Vector store, collection, or embedding config changed; treat target as unindexed.
+            self.entries = {}
+            return
+
+        self.entries = raw_entries
 
     def save(self) -> None:
         self.manifest_path.parent.mkdir(parents=True, exist_ok=True)
+        payload = (
+            {"_index_target": self.index_target, "entries": self.entries}
+            if self.index_target is not None
+            else self.entries
+        )
         self.manifest_path.write_text(
-            json.dumps(self.entries, indent=2, sort_keys=True), encoding="utf-8"
+            json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8"
         )
 
     def classify(self, meta: DocumentMetadata, force: bool = False) -> str:

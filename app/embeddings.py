@@ -7,7 +7,7 @@ import math
 import re
 from typing import Protocol
 
-import httpx
+from app.cloudflare import CloudflareAPIError, post_cloudflare_json
 
 TOKEN_RE = re.compile(r"[a-zA-Z0-9]+(?:[._-][a-zA-Z0-9]+)*")
 
@@ -93,24 +93,21 @@ class CloudflareEmbedder:
     def embed_texts(self, texts: list[str]) -> list[list[float]]:
         if not texts:
             return []
-        headers = {"Authorization": f"Bearer {self.api_token}"}
         all_vectors: list[list[float]] = []
 
         for start in range(0, len(texts), self.batch_size):
             batch = texts[start : start + self.batch_size]
-            response = httpx.post(
-                self.url,
-                headers=headers,
-                json={"text": batch},
-                timeout=self.timeout_seconds,
+            payload = post_cloudflare_json(
+                url=self.url,
+                api_token=self.api_token,
+                payload={"text": batch},
+                timeout_seconds=self.timeout_seconds,
+                purpose="embedding request",
+                model_env_var="CLOUDFLARE_EMBEDDING_MODEL",
             )
-            response.raise_for_status()
-            payload = response.json()
-            if payload.get("success") is False:
-                raise RuntimeError(f"Cloudflare embedding error: {payload.get('errors')}")
-            vectors = payload.get("result", {}).get("data", [])
+            vectors = payload.get("result", {}).get("data", []) if isinstance(payload.get("result"), dict) else []
             if len(vectors) != len(batch):
-                raise RuntimeError(
+                raise CloudflareAPIError(
                     f"Cloudflare embedding returned {len(vectors)} vectors for {len(batch)} texts."
                 )
             for vec in vectors:
