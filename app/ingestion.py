@@ -280,6 +280,9 @@ class IndexManifest:
         existing = self.entries.get(doc_version_key(meta))
         return list(existing.get("chunk_ids", [])) if existing else []
 
+    def remove(self, key: str) -> Optional[dict]:
+        return self.entries.pop(key, None)
+
     def record(self, meta: DocumentMetadata, chunk_ids: list[str]) -> None:
         self.entries[doc_version_key(meta)] = {
             "doc_id": meta.doc_id,

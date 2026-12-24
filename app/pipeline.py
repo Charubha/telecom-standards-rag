@@ -9,7 +9,7 @@ from typing import Optional
 from app.config import Settings, settings as default_settings
 from app.embeddings import build_embedder
 from app.generator import generate_answer
-from app.ingestion import IndexManifest, load_corpus
+from app.ingestion import IndexManifest, doc_version_key, load_corpus
 from app.retrieval import HybridRetriever, build_reranker
 from app.schemas import IngestResponse, QueryRequest, QueryResponse
 
@@ -73,6 +73,7 @@ class RAGPipeline:
 
         added: list[str] = []
         updated: list[str] = []
+        removed: list[str] = []
         skipped: list[str] = []
         chunks_indexed = 0
         changed = False
@@ -101,6 +102,19 @@ class RAGPipeline:
             chunks_indexed += len(chunks)
             changed = True
 
+        # Only prune stale documents on a full corpus load that found at least one valid doc.
+        is_full_corpus = target_dir.resolve() == self.config.corpus_dir.resolve()
+        if is_full_corpus and docs:
+            active_keys = {doc_version_key(meta) for meta, _ in docs}
+            stale_keys = sorted(key for key in self.manifest.entries if key not in active_keys)
+            for key in stale_keys:
+                entry = self.manifest.remove(key)
+                if entry is None:
+                    continue
+                self.retriever.delete_chunk_ids(list(entry.get("chunk_ids", [])))
+                removed.append(f"{entry['doc_id']} v{entry['version']}")
+                changed = True
+
         if changed:
             self.retriever.rebuild_bm25_index()
             self.manifest.save()
@@ -108,6 +122,7 @@ class RAGPipeline:
         return IngestResponse(
             added=added,
             updated=updated,
+            removed=removed,
             skipped_unchanged=skipped,
             total_chunks_indexed=chunks_indexed,
             total_chunks_in_store=self.retriever.count_chunks(),

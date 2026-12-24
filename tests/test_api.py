@@ -1,8 +1,10 @@
 """End-to-end API tests using FastAPI TestClient and isolated local storage."""
 
+import shutil
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.cloudflare import CloudflareAPIError
@@ -130,3 +132,85 @@ def test_cloudflare_errors_return_clean_http_response(tmp_path: Path):
             )
             assert resp.status_code == 502
             assert resp.json() == {"detail": "Cloudflare authentication failed."}
+
+
+def test_ingest_rejects_folder_outside_corpus_dir(tmp_path: Path):
+    corpus_dir = tmp_path / "corpus"
+    corpus_dir.mkdir()
+    shutil.copy(Path("data/summaries/ts_38_300_v17.md"), corpus_dir / "ts_38_300_v17.md")
+
+    outside_dir = tmp_path / "outside"
+    outside_dir.mkdir()
+
+    valid_sub = corpus_dir / "sub"
+    valid_sub.mkdir()
+    shutil.copy(Path("data/summaries/ts_38_331_v17.md"), valid_sub / "ts_38_331_v17.md")
+
+    cfg = _make_test_settings(tmp_path).model_copy(update={"corpus_dir": corpus_dir})
+    with TestClient(create_app(cfg)) as client:
+        assert client.post("/ingest", json={}).status_code == 200
+        assert client.get("/documents").json()["count"] == 1
+
+        # Absolute folder outside corpus_dir is rejected.
+        bad_abs = client.post("/ingest", json={"corpus_dir": str(outside_dir)})
+        assert bad_abs.status_code == 400
+
+        # Traversal escaping corpus_dir is rejected.
+        bad_rel = client.post("/ingest", json={"corpus_dir": str(corpus_dir / ".." / "outside")})
+        assert bad_rel.status_code == 400
+
+        # Missing folder inside corpus_dir still returns 404.
+        missing_sub = client.post("/ingest", json={"corpus_dir": str(corpus_dir / "missing")})
+        assert missing_sub.status_code == 404
+
+        # Valid subfolder inside corpus_dir is allowed and does not prune parent docs.
+        ok_sub = client.post("/ingest", json={"corpus_dir": str(valid_sub)})
+        assert ok_sub.status_code == 200
+        assert ok_sub.json()["removed"] == []
+        assert client.get("/documents").json()["count"] == 2
+
+
+def test_ingest_prunes_removed_document_and_keeps_data_on_errors(tmp_path: Path):
+    corpus_dir = tmp_path / "corpus"
+    corpus_dir.mkdir()
+    doc_a = corpus_dir / "ts_38_300_v17.md"
+    doc_b = corpus_dir / "ts_38_331_v17.md"
+    shutil.copy(Path("data/summaries/ts_38_300_v17.md"), doc_a)
+    shutil.copy(Path("data/summaries/ts_38_331_v17.md"), doc_b)
+
+    cfg = _make_test_settings(tmp_path).model_copy(update={"corpus_dir": corpus_dir})
+    with TestClient(create_app(cfg)) as client:
+        first = client.post("/ingest", json={}).json()
+        assert len(first["added"]) == 2
+        assert first["removed"] == []
+        initial_chunks = first["total_chunks_in_store"]
+
+        # Remove one document -> its chunks and manifest entry are removed.
+        doc_b.unlink()
+        after_remove = client.post("/ingest", json={}).json()
+        assert after_remove["removed"] == ["3GPP-TS-38.331 v17.5.0"]
+        assert client.get("/documents").json()["count"] == 1
+        remaining_chunks = after_remove["total_chunks_in_store"]
+        assert 0 < remaining_chunks < initial_chunks
+
+        # Empty corpus folder -> never delete anything.
+        doc_a.unlink()
+        after_empty = client.post("/ingest", json={}).json()
+        assert after_empty["removed"] == []
+        assert client.get("/documents").json()["count"] == 1
+        assert after_empty["total_chunks_in_store"] == remaining_chunks
+
+        # Missing corpus folder -> 404, never delete anything.
+        corpus_dir.rmdir()
+        assert client.post("/ingest", json={}).status_code == 404
+        assert client.get("/documents").json()["count"] == 1
+        assert client.get("/health").json()["indexed_chunks"] == remaining_chunks
+
+        # Partial load failure (one valid file + one unreadable file) -> never delete anything.
+        corpus_dir.mkdir()
+        shutil.copy(Path("data/summaries/ts_38_300_v17.md"), doc_a)
+        (corpus_dir / "corrupt.md").write_bytes(b"\xff\xfe\x00\x00")
+        with pytest.raises(UnicodeDecodeError):
+            client.post("/ingest", json={})
+        assert client.get("/documents").json()["count"] == 1
+        assert client.get("/health").json()["indexed_chunks"] == remaining_chunks

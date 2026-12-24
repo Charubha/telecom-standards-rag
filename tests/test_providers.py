@@ -203,6 +203,66 @@ def test_hybrid_retriever_rejects_vector_size_mismatch_without_deleting(tmp_path
     check.close()
 
 
+def test_generate_answer_returns_only_used_citations():
+    chunk_1 = _sample_retrieved()[0].chunk
+    chunk_2 = Chunk(
+        chunk_id="00000000-0000-0000-0000-000000000002",
+        doc_id="SAMSUNG-6G",
+        title="6G White Paper",
+        source="Samsung Research",
+        version="1.0",
+        release="6G",
+        section_path="Page 2",
+        chunk_index=1,
+        text="SAMSUNG-6G (v1.0, 6G) | Page 2\nUnrelated sentence about antenna arrays.",
+        content_hash="def456",
+        file_path="data/corpus/sample.pdf",
+    )
+    retrieved = [
+        RetrievedChunk(chunk=chunk_1, dense_rank=1, bm25_rank=1, rrf_score=0.03, rerank_score=0.9),
+        RetrievedChunk(chunk=chunk_2, dense_rank=2, bm25_rank=2, rrf_score=0.02, rerank_score=0.5),
+    ]
+
+    # LLM cites only Page 1 -> Page 2 must not be returned.
+    only_page_1 = {
+        "choices": [{"message": {"content": "6G targets 1,000 Gbps [SAMSUNG-6G v1.0 | Page 1]."}}]
+    }
+    with patch("app.cloudflare.httpx.post", return_value=_mock_response(only_page_1)):
+        ans, abstained, citations, _ = generate_answer(
+            question="What peak data rate does 6G target?",
+            retrieved=retrieved,
+            llm_backend="cloudflare",
+            cloudflare_account_id="acct-123",
+            cloudflare_api_token="tok-abc",
+        )
+    assert not abstained
+    assert [c.label for c in citations] == [chunk_1.citation_label]
+    assert chunk_1.citation_label in ans
+
+    # LLM cites no known source -> return empty citations.
+    uncited = {"choices": [{"message": {"content": "6G targets 1,000 Gbps."}}]}
+    with patch("app.cloudflare.httpx.post", return_value=_mock_response(uncited)):
+        _, abstained, citations, _ = generate_answer(
+            question="What peak data rate does 6G target?",
+            retrieved=retrieved,
+            llm_backend="cloudflare",
+            cloudflare_account_id="acct-123",
+            cloudflare_api_token="tok-abc",
+        )
+    assert not abstained
+    assert citations == []
+
+    # Extractive path returns only citations present in the answer text.
+    ans_ext, abstained_ext, cit_ext, _ = generate_answer(
+        question="What peak data rate does 6G target?",
+        retrieved=retrieved,
+        llm_backend="extractive",
+    )
+    assert not abstained_ext
+    assert cit_ext
+    assert all(c.label in ans_ext for c in cit_ext)
+
+
 def test_hybrid_retriever_uses_remote_qdrant_url_and_creates_payload_indexes(tmp_path: Path):
     fake_client = MagicMock()
     fake_client.get_collections.return_value = SimpleNamespace(collections=[])

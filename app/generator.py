@@ -50,6 +50,11 @@ def build_citations(retrieved: list[RetrievedChunk], max_snippet_chars: int = 24
     return citations
 
 
+def filter_used_citations(answer: str, citations: list[Citation]) -> list[Citation]:
+    """Return only citations whose exact label appears in the answer text."""
+    return [cit for cit in citations if cit.label in answer]
+
+
 def generate_extractive(question: str, retrieved: list[RetrievedChunk]) -> str:
     """Deterministic, zero-cost grounded answer selecting the best matching sentences."""
     q_tokens = set(tokenize(question))
@@ -209,7 +214,7 @@ def generate_answer(
     if resolved_backend == "cloudflare":
         if not (cloudflare_account_id and cloudflare_api_token):
             answer = generate_extractive(question, retrieved)
-            return answer, False, citations, "extractive-fallback"
+            return answer, False, filter_used_citations(answer, citations), "extractive-fallback"
         answer, abstained = generate_with_cloudflare(
             question=question,
             retrieved=retrieved,
@@ -218,12 +223,13 @@ def generate_answer(
             model=cloudflare_model,
             timeout_seconds=timeout_seconds,
         )
-        return answer, abstained, ([] if abstained else citations), f"cloudflare:{cloudflare_model}"
+        used = [] if abstained else filter_used_citations(answer, citations)
+        return answer, abstained, used, f"cloudflare:{cloudflare_model}"
 
     if resolved_backend == "gemini":
         if not gemini_api_key:
             answer = generate_extractive(question, retrieved)
-            return answer, False, citations, "extractive-fallback"
+            return answer, False, filter_used_citations(answer, citations), "extractive-fallback"
         answer, abstained = generate_with_gemini(
             question=question,
             retrieved=retrieved,
@@ -231,7 +237,8 @@ def generate_answer(
             model=gemini_model,
             timeout_seconds=timeout_seconds,
         )
-        return answer, abstained, ([] if abstained else citations), f"gemini:{gemini_model}"
+        used = [] if abstained else filter_used_citations(answer, citations)
+        return answer, abstained, used, f"gemini:{gemini_model}"
 
     answer = generate_extractive(question, retrieved)
-    return answer, False, citations, "extractive"
+    return answer, False, filter_used_citations(answer, citations), "extractive"

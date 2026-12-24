@@ -84,7 +84,16 @@ def create_app(custom_settings: Optional[Settings] = None) -> FastAPI:
 
     @app.post("/ingest", response_model=IngestResponse)
     def ingest(request: IngestRequest) -> IngestResponse:
-        corpus_path = Path(request.corpus_dir) if request.corpus_dir else None
+        corpus_path: Optional[Path] = None
+        if request.corpus_dir:
+            allowed_root = active_settings.corpus_dir.resolve()
+            requested = Path(request.corpus_dir).resolve()
+            if not requested.is_relative_to(allowed_root):
+                raise HTTPException(
+                    status_code=400,
+                    detail="corpus_dir must be within the configured corpus folder.",
+                )
+            corpus_path = requested
         try:
             return get_pipeline().ingest(
                 corpus_dir=corpus_path,

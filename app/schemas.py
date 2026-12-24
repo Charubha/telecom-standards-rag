@@ -59,6 +59,7 @@ class IngestRequest(BaseModel):
 class IngestResponse(BaseModel):
     added: list[str] = Field(default_factory=list)
     updated: list[str] = Field(default_factory=list)
+    removed: list[str] = Field(default_factory=list)
     skipped_unchanged: list[str] = Field(default_factory=list)
     total_chunks_indexed: int = 0
     total_chunks_in_store: int = 0
