@@ -50,15 +50,64 @@ def build_citations(retrieved: list[RetrievedChunk], max_snippet_chars: int = 24
     return citations
 
 
+SOURCE_ID_BRACKET_RE = re.compile(r"\[((?:S\d+)(?:\s*,\s*S\d+)*)\]")
+SOURCE_ID_RE = re.compile(r"S\d+")
+
+
 def filter_used_citations(answer: str, citations: list[Citation]) -> list[Citation]:
-    """Return only citations whose exact label appears in the answer text."""
-    return [cit for cit in citations if cit.label in answer]
+    """Return only citations whose exact label appears in the answer text (deduplicated)."""
+    seen: set[str] = set()
+    used: list[Citation] = []
+    for cit in citations:
+        if cit.label in answer and cit.label not in seen:
+            seen.add(cit.label)
+            used.append(cit)
+    return used
 
 
-def generate_extractive(question: str, retrieved: list[RetrievedChunk]) -> str:
-    """Deterministic, zero-cost grounded answer selecting the best matching sentences."""
+def resolve_and_verify_citations(
+    answer: str,
+    retrieved: list[RetrievedChunk],
+    citations: list[Citation],
+) -> tuple[str, bool, list[Citation]]:
+    """Map [S1]-style source IDs to canonical labels and reject hallucinated IDs."""
+    id_map = {f"S{idx}": (item, cit) for idx, (item, cit) in enumerate(zip(retrieved, citations), start=1)}
+    matches = list(SOURCE_ID_BRACKET_RE.finditer(answer))
+    if not matches:
+        # Backward-compatible path if a model/mock emits canonical [doc vX | section] labels.
+        return answer, False, filter_used_citations(answer, citations)
+
+    valid_ids_ordered: list[str] = []
+    invalid_ids: list[str] = []
+
+    def _replace(match: re.Match[str]) -> str:
+        ids = SOURCE_ID_RE.findall(match.group(1))
+        replacements: list[str] = []
+        for sid in ids:
+            if sid in id_map:
+                if sid not in valid_ids_ordered:
+                    valid_ids_ordered.append(sid)
+                replacements.append(id_map[sid][1].label)
+            else:
+                invalid_ids.append(sid)
+        return " ".join(replacements)
+
+    resolved_answer = SOURCE_ID_BRACKET_RE.sub(_replace, answer)
+    if invalid_ids and not valid_ids_ordered:
+        return ABSTENTION_MESSAGE, True, []
+    if invalid_ids:
+        # Drop hallucinated tags cleanly and abstain if no grounded label remains.
+        resolved_answer = re.sub(r"\s{2,}", " ", resolved_answer).strip()
+    verified = [id_map[sid][1] for sid in valid_ids_ordered]
+    return resolved_answer, False, verified
+
+
+def _generate_extractive_with_indices(
+    question: str, retrieved: list[RetrievedChunk]
+) -> tuple[str, list[int]]:
+    """Deterministic, zero-cost grounded answer returning (answer, used_chunk_indices)."""
     q_tokens = set(tokenize(question))
-    scored_sentences: list[tuple[float, str, str]] = []
+    scored_sentences: list[tuple[float, str, str, int]] = []
 
     for rank, item in enumerate(retrieved):
         body = _chunk_body(item.chunk.text)
@@ -69,41 +118,49 @@ def generate_extractive(question: str, retrieved: list[RetrievedChunk]) -> str:
                 continue
             s_tokens = set(tokenize(s_clean))
             overlap = len(q_tokens & s_tokens) / max(len(q_tokens), 1)
-            # Combine token overlap with the chunk's reranker score and mild rank bonus.
             score = (0.65 * overlap) + (0.35 * item.rerank_score) - (0.02 * rank)
-            scored_sentences.append((score, s_clean, label))
+            scored_sentences.append((score, s_clean, label, rank))
 
     if not scored_sentences:
         top = retrieved[0]
-        return f"{_chunk_body(top.chunk.text)} {top.chunk.citation_label}"
+        return f"{_chunk_body(top.chunk.text)} {top.chunk.citation_label}", [0]
 
     scored_sentences.sort(key=lambda t: t[0], reverse=True)
     selected: list[str] = []
     used_sentences: set[str] = set()
+    used_indices: list[int] = []
 
-    for _, sentence, label in scored_sentences:
+    for _, sentence, label, rank in scored_sentences:
         if sentence in used_sentences:
             continue
         used_sentences.add(sentence)
         selected.append(f"{sentence} {label}")
+        if rank not in used_indices:
+            used_indices.append(rank)
         if len(selected) >= 3:
             break
 
-    return " ".join(selected)
+    return " ".join(selected), used_indices
+
+
+def generate_extractive(question: str, retrieved: list[RetrievedChunk]) -> str:
+    """Deterministic, zero-cost grounded answer selecting the best matching sentences."""
+    answer, _ = _generate_extractive_with_indices(question, retrieved)
+    return answer
 
 
 def _build_grounding_prompt(question: str, retrieved: list[RetrievedChunk]) -> str:
     context_blocks = []
-    for item in retrieved:
+    for idx, item in enumerate(retrieved, start=1):
         context_blocks.append(
-            f"SOURCE {item.chunk.citation_label}:\n{_chunk_body(item.chunk.text)}"
+            f"[S{idx}] {item.chunk.citation_label}:\n{_chunk_body(item.chunk.text)}"
         )
     context = "\n\n".join(context_blocks)
     return (
         "You are a telecommunications standards assistant.\n"
-        "Answer the question ONLY using the SOURCE excerpts below.\n"
-        "Cite every factual claim inline using the exact SOURCE label in square brackets, "
-        "for example [3GPP-TS-38.300 v18.0.0 | 2. NG-RAN Architecture > 2.2 Mobility Enhancements].\n"
+        "Answer the question ONLY using the numbered source excerpts below.\n"
+        "Cite every factual claim inline using ONLY the short source ID in square brackets, "
+        "for example [S1] or [S2]. Never invent source IDs.\n"
         "If the excerpts do not contain enough evidence to answer the question, respond with EXACTLY: ABSTAIN\n\n"
         f"CONTEXT:\n{context}\n\n"
         f"QUESTION: {question}\n\n"
@@ -228,8 +285,13 @@ def generate_answer(
             model=cloudflare_model,
             timeout_seconds=timeout_seconds,
         )
-        used = [] if abstained else filter_used_citations(answer, citations)
-        return answer, abstained, used, f"cloudflare:{cloudflare_model}"
+        if abstained:
+            return answer, True, [], f"cloudflare:{cloudflare_model}"
+        verified_ans, verify_abstained, used = resolve_and_verify_citations(
+            answer, retrieved, citations
+        )
+        backend = "abstention-ungrounded" if verify_abstained else f"cloudflare:{cloudflare_model}"
+        return verified_ans, verify_abstained, used, backend
 
     if resolved_backend == "gemini":
         answer, abstained = generate_with_gemini(
@@ -239,8 +301,14 @@ def generate_answer(
             model=gemini_model,
             timeout_seconds=timeout_seconds,
         )
-        used = [] if abstained else filter_used_citations(answer, citations)
-        return answer, abstained, used, f"gemini:{gemini_model}"
+        if abstained:
+            return answer, True, [], f"gemini:{gemini_model}"
+        verified_ans, verify_abstained, used = resolve_and_verify_citations(
+            answer, retrieved, citations
+        )
+        backend = "abstention-ungrounded" if verify_abstained else f"gemini:{gemini_model}"
+        return verified_ans, verify_abstained, used, backend
 
-    answer = generate_extractive(question, retrieved)
-    return answer, False, filter_used_citations(answer, citations), "extractive"
+    answer, used_indices = _generate_extractive_with_indices(question, retrieved)
+    used_citations = [citations[idx] for idx in used_indices]
+    return answer, False, used_citations, "extractive"

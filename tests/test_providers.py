@@ -353,6 +353,96 @@ def test_hybrid_retriever_batches_upserts(tmp_path: Path):
     retriever.close()
 
 
+def test_source_id_verification_deduplicates_same_section_and_rejects_hallucinations():
+    chunk_density = Chunk(
+        chunk_id="00000000-0000-0000-0000-000000000010",
+        doc_id="SAMSUNG-6G",
+        title="6G White Paper",
+        source="Samsung Research",
+        version="1.0",
+        release="6G",
+        section_path="Page 20 > Performance Requirements",
+        chunk_index=0,
+        text="SAMSUNG-6G (v1.0, 6G) | Page 20 > Performance Requirements\nSupport about 10^7 devices per square kilometer.",
+        content_hash="h1",
+        file_path="data/corpus/sample.pdf",
+    )
+    chunk_latency = Chunk(
+        chunk_id="00000000-0000-0000-0000-000000000011",
+        doc_id="SAMSUNG-6G",
+        title="6G White Paper",
+        source="Samsung Research",
+        version="1.0",
+        release="6G",
+        section_path="Page 20 > Performance Requirements",
+        chunk_index=1,
+        text="SAMSUNG-6G (v1.0, 6G) | Page 20 > Performance Requirements\nAir latency is less than 100 us.",
+        content_hash="h2",
+        file_path="data/corpus/sample.pdf",
+    )
+    retrieved = [
+        RetrievedChunk(chunk=chunk_density, dense_rank=1, bm25_rank=1, rrf_score=0.03, rerank_score=0.99),
+        RetrievedChunk(chunk=chunk_latency, dense_rank=2, bm25_rank=2, rrf_score=0.02, rerank_score=0.95),
+    ]
+
+    # Citing [S1] must return ONLY S1's snippet (no duplicate S2 from the same section).
+    ok_payload = {"choices": [{"message": {"content": "6G supports about 10^7 devices/km2 [S1]."}}]}
+    with patch("app.cloudflare.httpx.post", return_value=_mock_response(ok_payload)):
+        ans, abstained, citations, backend = generate_answer(
+            question="What connection density should 6G support?",
+            retrieved=retrieved,
+            llm_backend="cloudflare",
+            cloudflare_account_id="acct-123",
+            cloudflare_api_token="tok-abc",
+        )
+    assert not abstained
+    assert backend.startswith("cloudflare:")
+    assert "[SAMSUNG-6G v1.0 | Page 20 > Performance Requirements]" in ans
+    assert "[S1]" not in ans
+    assert len(citations) == 1
+    assert "10^7" in citations[0].snippet
+
+    # Hallucinated [S99] only -> abstains with zero citations.
+    bad_payload = {"choices": [{"message": {"content": "6G supports 10^9 devices/km2 [S99]."}}]}
+    with patch("app.cloudflare.httpx.post", return_value=_mock_response(bad_payload)):
+        _, abstained, citations, backend = generate_answer(
+            question="What connection density should 6G support?",
+            retrieved=retrieved,
+            llm_backend="cloudflare",
+            cloudflare_account_id="acct-123",
+            cloudflare_api_token="tok-abc",
+        )
+    assert abstained is True
+    assert citations == []
+    assert backend == "abstention-ungrounded"
+
+    # Mixed valid + hallucinated [S1, S99] -> drops S99, keeps only S1.
+    mixed_payload = {"choices": [{"message": {"content": "About 10^7 devices/km2 [S1, S99]."}}]}
+    with patch("app.cloudflare.httpx.post", return_value=_mock_response(mixed_payload)):
+        ans, abstained, citations, _ = generate_answer(
+            question="What connection density should 6G support?",
+            retrieved=retrieved,
+            llm_backend="cloudflare",
+            cloudflare_account_id="acct-123",
+            cloudflare_api_token="tok-abc",
+        )
+    assert not abstained
+    assert "[S99]" not in ans
+    assert len(citations) == 1
+    assert "10^7" in citations[0].snippet
+
+    # Extractive mode returns only the exact chunk(s) whose sentences were selected.
+    ans_ext, abstained_ext, cit_ext, _ = generate_answer(
+        question="What connection density should 6G support?",
+        retrieved=retrieved,
+        llm_backend="extractive",
+    )
+    assert not abstained_ext
+    assert "10^7" in ans_ext
+    assert len(cit_ext) >= 1
+    assert "10^7" in cit_ext[0].snippet
+
+
 def test_hybrid_retriever_uses_remote_qdrant_url_and_creates_payload_indexes(tmp_path: Path):
     fake_client = MagicMock()
     fake_client.get_collections.return_value = SimpleNamespace(collections=[])
