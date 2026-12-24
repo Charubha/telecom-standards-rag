@@ -1,0 +1,176 @@
+"""Citation-grounded answer generation with abstention (Gemini API + extractive fallback)."""
+
+from __future__ import annotations
+
+import re
+
+import httpx
+
+from app.retrieval import tokenize
+from app.schemas import Citation, RetrievedChunk
+
+ABSTENTION_MESSAGE = (
+    "I cannot answer this question based on the indexed telecommunications standards documents."
+)
+
+SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
+
+
+def should_abstain(retrieved: list[RetrievedChunk], min_rerank_score: float) -> bool:
+    """Abstain when no chunk passes the minimum reranker relevance threshold."""
+    if not retrieved:
+        return True
+    top_score = max(item.rerank_score for item in retrieved)
+    return top_score < min_rerank_score
+
+
+def _chunk_body(text: str) -> str:
+    """Strip the prepended metadata header line so snippets and answers read cleanly."""
+    parts = text.split("\n", 1)
+    return parts[1].strip() if len(parts) == 2 else text.strip()
+
+
+def build_citations(retrieved: list[RetrievedChunk], max_snippet_chars: int = 240) -> list[Citation]:
+    citations: list[Citation] = []
+    for item in retrieved:
+        body = _chunk_body(item.chunk.text).replace("\n", " ")
+        snippet = body if len(body) <= max_snippet_chars else body[: max_snippet_chars - 3] + "..."
+        citations.append(
+            Citation(
+                label=item.chunk.citation_label,
+                doc_id=item.chunk.doc_id,
+                version=item.chunk.version,
+                release=item.chunk.release,
+                section_path=item.chunk.section_path,
+                snippet=snippet,
+                rerank_score=round(item.rerank_score, 4),
+            )
+        )
+    return citations
+
+
+def generate_extractive(question: str, retrieved: list[RetrievedChunk]) -> str:
+    """Deterministic, zero-cost grounded answer selecting the best matching sentences."""
+    q_tokens = set(tokenize(question))
+    scored_sentences: list[tuple[float, str, str]] = []
+
+    for rank, item in enumerate(retrieved):
+        body = _chunk_body(item.chunk.text)
+        label = item.chunk.citation_label
+        for sentence in SENTENCE_SPLIT_RE.split(body.replace("\n", " ")):
+            s_clean = sentence.strip()
+            if len(s_clean) < 20:
+                continue
+            s_tokens = set(tokenize(s_clean))
+            overlap = len(q_tokens & s_tokens) / max(len(q_tokens), 1)
+            # Combine token overlap with the chunk's reranker score and mild rank bonus.
+            score = (0.65 * overlap) + (0.35 * item.rerank_score) - (0.02 * rank)
+            scored_sentences.append((score, s_clean, label))
+
+    if not scored_sentences:
+        top = retrieved[0]
+        return f"{_chunk_body(top.chunk.text)} {top.chunk.citation_label}"
+
+    scored_sentences.sort(key=lambda t: t[0], reverse=True)
+    selected: list[str] = []
+    seen_labels: set[str] = set()
+    used_sentences: set[str] = set()
+
+    for _, sentence, label in scored_sentences:
+        if sentence in used_sentences:
+            continue
+        used_sentences.add(sentence)
+        selected.append(f"{sentence} {label}")
+        seen_labels.add(label)
+        if len(selected) >= 3:
+            break
+
+    return " ".join(selected)
+
+
+def _build_grounding_prompt(question: str, retrieved: list[RetrievedChunk]) -> str:
+    context_blocks = []
+    for item in retrieved:
+        context_blocks.append(
+            f"SOURCE {item.chunk.citation_label}:\n{_chunk_body(item.chunk.text)}"
+        )
+    context = "\n\n".join(context_blocks)
+    return (
+        "You are a telecommunications standards assistant.\n"
+        "Answer the question ONLY using the SOURCE excerpts below.\n"
+        "Cite every factual claim inline using the exact SOURCE label in square brackets, "
+        "for example [3GPP-TS-38.300 v18.0.0 | 2. NG-RAN Architecture > 2.2 Mobility Enhancements].\n"
+        "If the excerpts do not contain enough evidence to answer the question, respond with EXACTLY: ABSTAIN\n\n"
+        f"CONTEXT:\n{context}\n\n"
+        f"QUESTION: {question}\n\n"
+        "ANSWER:"
+    )
+
+
+def generate_with_gemini(
+    question: str,
+    retrieved: list[RetrievedChunk],
+    api_key: str,
+    model: str = "gemini-2.5-flash",
+    timeout_seconds: float = 20.0,
+) -> tuple[str, bool]:
+    """Call Gemini REST API. Returns (answer_text, model_abstained)."""
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    prompt = _build_grounding_prompt(question, retrieved)
+    payload = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {"temperature": 0.1, "maxOutputTokens": 512},
+    }
+    response = httpx.post(
+        url,
+        params={"key": api_key},
+        json=payload,
+        timeout=timeout_seconds,
+    )
+    response.raise_for_status()
+    data = response.json()
+    text = (
+        data.get("candidates", [{}])[0]
+        .get("content", {})
+        .get("parts", [{}])[0]
+        .get("text", "")
+        .strip()
+    )
+    if not text or text.upper().startswith("ABSTAIN"):
+        return ABSTENTION_MESSAGE, True
+    return text, False
+
+
+def generate_answer(
+    question: str,
+    retrieved: list[RetrievedChunk],
+    min_rerank_score: float = 0.15,
+    llm_backend: str = "auto",
+    gemini_api_key: str = "",
+    gemini_model: str = "gemini-2.5-flash",
+    timeout_seconds: float = 20.0,
+) -> tuple[str, bool, list[Citation], str]:
+    """Return (answer, abstained, citations, backend_used)."""
+    if should_abstain(retrieved, min_rerank_score=min_rerank_score):
+        return ABSTENTION_MESSAGE, True, [], "abstention-gate"
+
+    citations = build_citations(retrieved)
+    resolved_backend = llm_backend.lower()
+    if resolved_backend == "auto":
+        resolved_backend = "gemini" if gemini_api_key else "extractive"
+
+    if resolved_backend == "gemini":
+        if not gemini_api_key:
+            answer = generate_extractive(question, retrieved)
+            return answer, False, citations, "extractive-fallback"
+        answer, abstained = generate_with_gemini(
+            question=question,
+            retrieved=retrieved,
+            api_key=gemini_api_key,
+            model=gemini_model,
+            timeout_seconds=timeout_seconds,
+        )
+        return answer, abstained, ([] if abstained else citations), f"gemini:{gemini_model}"
+
+    answer = generate_extractive(question, retrieved)
+    return answer, False, citations, "extractive"

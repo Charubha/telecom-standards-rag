@@ -1,0 +1,1 @@
+"""Telecommunications Standards Retrieval System."""

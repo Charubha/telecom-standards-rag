@@ -1,0 +1,308 @@
+"""Hybrid retrieval: Qdrant dense search + BM25 sparse search + RRF + cross-encoder reranking."""
+
+from __future__ import annotations
+
+import math
+import re
+from pathlib import Path
+from typing import Optional, Protocol
+
+from qdrant_client import QdrantClient, models
+from rank_bm25 import BM25Okapi
+
+from app.embeddings import Embedder
+from app.schemas import Chunk, RetrievedChunk
+
+TOKEN_RE = re.compile(r"[a-zA-Z0-9]+(?:[._-][a-zA-Z0-9]+)*")
+
+
+def tokenize(text: str) -> list[str]:
+    """Tokenize while preserving telecom identifiers like 38.300, rrc_inactive, fr2-2."""
+    return TOKEN_RE.findall(text.lower())
+
+
+def sigmoid(x: float) -> float:
+    if x >= 0:
+        z = math.exp(-x)
+        return 1.0 / (1.0 + z)
+    z = math.exp(x)
+    return z / (1.0 + z)
+
+
+class Reranker(Protocol):
+    name: str
+
+    def score(self, query: str, chunks: list[Chunk]) -> list[float]:
+        ...
+
+
+class CrossEncoderReranker:
+    """Scores (query, chunk) pairs jointly using a Hugging Face cross-encoder."""
+
+    def __init__(self, model_name: str = "cross-encoder/ms-marco-MiniLM-L-6-v2") -> None:
+        from sentence_transformers import CrossEncoder
+
+        self.name = model_name
+        self.model = CrossEncoder(model_name)
+
+    def score(self, query: str, chunks: list[Chunk]) -> list[float]:
+        if not chunks:
+            return []
+        pairs = [(query, chunk.text) for chunk in chunks]
+        logits = self.model.predict(pairs, show_progress_bar=False)
+        return [round(sigmoid(float(val)), 6) for val in logits]
+
+
+class LexicalOverlapReranker:
+    """Lightweight deterministic reranker for offline tests and fast CI runs."""
+
+    name = "lexical-overlap-reranker"
+
+    def score(self, query: str, chunks: list[Chunk]) -> list[float]:
+        q_tokens = set(tokenize(query))
+        if not q_tokens:
+            return [0.0 for _ in chunks]
+        scores: list[float] = []
+        for chunk in chunks:
+            c_tokens = set(tokenize(chunk.text))
+            overlap = len(q_tokens & c_tokens) / len(q_tokens)
+            scores.append(round(overlap, 6))
+        return scores
+
+
+def build_reranker(
+    use_offline: bool = False,
+    model_name: str = "cross-encoder/ms-marco-MiniLM-L-6-v2",
+) -> Reranker:
+    if use_offline:
+        return LexicalOverlapReranker()
+    return CrossEncoderReranker(model_name=model_name)
+
+
+def reciprocal_rank_fusion(
+    dense_hits: list[Chunk],
+    bm25_hits: list[Chunk],
+    rrf_k: int = 60,
+    top_k_fused: int = 10,
+) -> list[RetrievedChunk]:
+    """Combine dense and sparse ranked lists using Reciprocal Rank Fusion (RRF)."""
+    by_id: dict[str, RetrievedChunk] = {}
+
+    for rank, chunk in enumerate(dense_hits, start=1):
+        entry = by_id.setdefault(chunk.chunk_id, RetrievedChunk(chunk=chunk))
+        entry.dense_rank = rank
+        entry.rrf_score += 1.0 / (rrf_k + rank)
+
+    for rank, chunk in enumerate(bm25_hits, start=1):
+        entry = by_id.setdefault(chunk.chunk_id, RetrievedChunk(chunk=chunk))
+        entry.bm25_rank = rank
+        entry.rrf_score += 1.0 / (rrf_k + rank)
+
+    fused = sorted(by_id.values(), key=lambda item: item.rrf_score, reverse=True)
+    return fused[:top_k_fused]
+
+
+def _matches_filter(
+    chunk: Chunk,
+    doc_id: Optional[str] = None,
+    version: Optional[str] = None,
+    release: Optional[str] = None,
+) -> bool:
+    if doc_id and chunk.doc_id != doc_id:
+        return False
+    if version and chunk.version != version:
+        return False
+    if release and chunk.release != release:
+        return False
+    return True
+
+
+def _build_qdrant_filter(
+    doc_id: Optional[str] = None,
+    version: Optional[str] = None,
+    release: Optional[str] = None,
+) -> Optional[models.Filter]:
+    conditions: list[models.Condition] = []
+    if doc_id:
+        conditions.append(
+            models.FieldCondition(key="doc_id", match=models.MatchValue(value=doc_id))
+        )
+    if version:
+        conditions.append(
+            models.FieldCondition(key="version", match=models.MatchValue(value=version))
+        )
+    if release:
+        conditions.append(
+            models.FieldCondition(key="release", match=models.MatchValue(value=release))
+        )
+    return models.Filter(must=conditions) if conditions else None
+
+
+class HybridRetriever:
+    """Manages Qdrant storage, BM25 keyword index, RRF fusion, and reranking."""
+
+    def __init__(
+        self,
+        qdrant_path: Path,
+        collection_name: str,
+        embedder: Embedder,
+        reranker: Reranker,
+        rrf_k: int = 60,
+    ) -> None:
+        self.qdrant_path = qdrant_path
+        self.collection_name = collection_name
+        self.embedder = embedder
+        self.reranker = reranker
+        self.rrf_k = rrf_k
+
+        self.qdrant_path.mkdir(parents=True, exist_ok=True)
+        self.client = QdrantClient(path=str(self.qdrant_path))
+        self._ensure_collection()
+
+        self._chunks: list[Chunk] = []
+        self._bm25: Optional[BM25Okapi] = None
+        self.rebuild_bm25_index()
+
+    def _ensure_collection(self) -> None:
+        existing = {c.name for c in self.client.get_collections().collections}
+        if self.collection_name not in existing:
+            self.client.create_collection(
+                collection_name=self.collection_name,
+                vectors_config=models.VectorParams(
+                    size=self.embedder.dimension,
+                    distance=models.Distance.COSINE,
+                ),
+            )
+
+    def count_chunks(self) -> int:
+        info = self.client.get_collection(self.collection_name)
+        return int(info.points_count or 0)
+
+    def delete_chunk_ids(self, chunk_ids: list[str]) -> None:
+        if not chunk_ids:
+            return
+        self.client.delete(
+            collection_name=self.collection_name,
+            points_selector=models.PointIdsList(points=chunk_ids),
+        )
+
+    def upsert_chunks(self, chunks: list[Chunk]) -> None:
+        if not chunks:
+            return
+        vectors = self.embedder.embed_texts([c.text for c in chunks])
+        points = [
+            models.PointStruct(
+                id=chunk.chunk_id,
+                vector=vector,
+                payload=chunk.model_dump(),
+            )
+            for chunk, vector in zip(chunks, vectors)
+        ]
+        self.client.upsert(collection_name=self.collection_name, points=points)
+
+    def rebuild_bm25_index(self) -> None:
+        """Load all chunk payloads from Qdrant so BM25 stays synchronized on restart."""
+        all_chunks: list[Chunk] = []
+        offset = None
+        while True:
+            records, offset = self.client.scroll(
+                collection_name=self.collection_name,
+                limit=256,
+                offset=offset,
+                with_payload=True,
+                with_vectors=False,
+            )
+            for record in records:
+                if record.payload:
+                    all_chunks.append(Chunk(**record.payload))
+            if offset is None:
+                break
+
+        self._chunks = all_chunks
+        if all_chunks:
+            tokenized_corpus = [tokenize(c.text) for c in all_chunks]
+            self._bm25 = BM25Okapi(tokenized_corpus)
+        else:
+            self._bm25 = None
+
+    def _dense_search(
+        self,
+        query: str,
+        top_k: int,
+        doc_id: Optional[str] = None,
+        version: Optional[str] = None,
+        release: Optional[str] = None,
+    ) -> list[Chunk]:
+        if self.count_chunks() == 0:
+            return []
+        query_vec = self.embedder.embed_texts([query])[0]
+        q_filter = _build_qdrant_filter(doc_id=doc_id, version=version, release=release)
+        response = self.client.query_points(
+            collection_name=self.collection_name,
+            query=query_vec,
+            query_filter=q_filter,
+            limit=top_k,
+            with_payload=True,
+        )
+        return [Chunk(**pt.payload) for pt in response.points if pt.payload]
+
+    def _bm25_search(
+        self,
+        query: str,
+        top_k: int,
+        doc_id: Optional[str] = None,
+        version: Optional[str] = None,
+        release: Optional[str] = None,
+    ) -> list[Chunk]:
+        if not self._bm25 or not self._chunks:
+            return []
+        scores = self._bm25.get_scores(tokenize(query))
+        ranked = sorted(
+            zip(self._chunks, scores),
+            key=lambda pair: float(pair[1]),
+            reverse=True,
+        )
+        hits: list[Chunk] = []
+        for chunk, score in ranked:
+            if float(score) <= 0.0:
+                continue
+            if not _matches_filter(chunk, doc_id=doc_id, version=version, release=release):
+                continue
+            hits.append(chunk)
+            if len(hits) >= top_k:
+                break
+        return hits
+
+    def search(
+        self,
+        query: str,
+        top_k_dense: int = 8,
+        top_k_bm25: int = 8,
+        top_k_fused: int = 10,
+        top_k_final: int = 4,
+        doc_id: Optional[str] = None,
+        version: Optional[str] = None,
+        release: Optional[str] = None,
+    ) -> list[RetrievedChunk]:
+        dense_hits = self._dense_search(
+            query, top_k=top_k_dense, doc_id=doc_id, version=version, release=release
+        )
+        bm25_hits = self._bm25_search(
+            query, top_k=top_k_bm25, doc_id=doc_id, version=version, release=release
+        )
+
+        fused = reciprocal_rank_fusion(
+            dense_hits, bm25_hits, rrf_k=self.rrf_k, top_k_fused=top_k_fused
+        )
+        if not fused:
+            return []
+
+        rerank_scores = self.reranker.score(query, [item.chunk for item in fused])
+        for item, score in zip(fused, rerank_scores):
+            item.rerank_score = score
+
+        fused.sort(key=lambda item: (item.rerank_score, item.rrf_score), reverse=True)
+        return fused[:top_k_final]
+
+    def close(self) -> None:
+        self.client.close()

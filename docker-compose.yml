@@ -1,0 +1,30 @@
+services:
+  rag-api:
+    build: .
+    container_name: telecom-standards-rag-api
+    ports:
+      - "8000:8000"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      QDRANT_PATH: /app/storage/qdrant
+      INDEX_MANIFEST_PATH: /app/storage/index_manifest.json
+    volumes:
+      - ./data/corpus:/app/data/corpus:ro
+      - rag_storage:/app/storage
+
+  # Optional standalone Qdrant server if you switch from embedded local mode
+  qdrant:
+    image: qdrant/qdrant:latest
+    container_name: telecom-standards-qdrant
+    profiles: ["qdrant-server"]
+    ports:
+      - "6333:6333"
+      - "6334:6334"
+    volumes:
+      - qdrant_data:/qdrant/storage
+
+volumes:
+  rag_storage:
+  qdrant_data:

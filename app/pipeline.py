@@ -1,0 +1,147 @@
+"""End-to-end RAG pipeline wiring ingestion, incremental manifest, hybrid retrieval, and QA."""
+
+from __future__ import annotations
+
+import time
+from pathlib import Path
+from typing import Optional
+
+from app.config import Settings, settings as default_settings
+from app.embeddings import build_embedder
+from app.generator import generate_answer
+from app.ingestion import IndexManifest, load_corpus
+from app.retrieval import HybridRetriever, build_reranker
+from app.schemas import IngestResponse, QueryRequest, QueryResponse
+
+
+class RAGPipeline:
+    def __init__(self, config: Optional[Settings] = None) -> None:
+        self.config = config or default_settings
+        self.manifest = IndexManifest(self.config.index_manifest_path)
+        self.embedder = build_embedder(
+            use_offline=self.config.use_offline_embedder,
+            model_name=self.config.embedding_model,
+            offline_dim=self.config.offline_embedding_dim,
+        )
+        self.reranker = build_reranker(
+            use_offline=self.config.use_offline_embedder,
+            model_name=self.config.reranker_model,
+        )
+        self.retriever = HybridRetriever(
+            qdrant_path=self.config.qdrant_path,
+            collection_name=self.config.qdrant_collection,
+            embedder=self.embedder,
+            reranker=self.reranker,
+            rrf_k=self.config.rrf_k,
+        )
+
+    def ingest(
+        self,
+        corpus_dir: Optional[Path] = None,
+        force_reindex: bool = False,
+    ) -> IngestResponse:
+        target_dir = corpus_dir or self.config.corpus_dir
+        docs = load_corpus(
+            target_dir,
+            max_chunk_chars=self.config.max_chunk_chars,
+            chunk_overlap_chars=self.config.chunk_overlap_chars,
+        )
+
+        added: list[str] = []
+        updated: list[str] = []
+        skipped: list[str] = []
+        chunks_indexed = 0
+        changed = False
+
+        for meta, chunks in docs:
+            status = self.manifest.classify(meta, force=force_reindex)
+            label = f"{meta.doc_id} v{meta.version}"
+            if status == "unchanged":
+                skipped.append(label)
+                continue
+
+            if status == "updated":
+                stale_ids = self.manifest.old_chunk_ids(meta)
+                self.retriever.delete_chunk_ids(stale_ids)
+                updated.append(label)
+            else:
+                added.append(label)
+
+            self.retriever.upsert_chunks(chunks)
+            self.manifest.record(meta, [c.chunk_id for c in chunks])
+            chunks_indexed += len(chunks)
+            changed = True
+
+        if changed:
+            self.retriever.rebuild_bm25_index()
+            self.manifest.save()
+
+        return IngestResponse(
+            added=added,
+            updated=updated,
+            skipped_unchanged=skipped,
+            total_chunks_indexed=chunks_indexed,
+            total_chunks_in_store=self.retriever.count_chunks(),
+        )
+
+    def list_documents(self) -> list[dict]:
+        docs = []
+        for entry in self.manifest.entries.values():
+            docs.append(
+                {
+                    "doc_id": entry["doc_id"],
+                    "title": entry["title"],
+                    "source": entry["source"],
+                    "version": entry["version"],
+                    "release": entry["release"],
+                    "chunk_count": len(entry.get("chunk_ids", [])),
+                }
+            )
+        docs.sort(key=lambda d: (d["doc_id"], d["version"]))
+        return docs
+
+    def query(self, request: QueryRequest) -> QueryResponse:
+        start = time.perf_counter()
+        retrieved = self.retriever.search(
+            query=request.question,
+            top_k_dense=self.config.top_k_dense,
+            top_k_bm25=self.config.top_k_bm25,
+            top_k_fused=self.config.top_k_fused,
+            top_k_final=request.top_k,
+            doc_id=request.doc_id,
+            version=request.version,
+            release=request.release,
+        )
+        answer, abstained, citations, backend_used = generate_answer(
+            question=request.question,
+            retrieved=retrieved,
+            min_rerank_score=self.config.min_rerank_score,
+            llm_backend=self.config.llm_backend,
+            gemini_api_key=self.config.gemini_api_key,
+            gemini_model=self.config.gemini_model,
+            timeout_seconds=self.config.llm_timeout_seconds,
+        )
+        latency_ms = round((time.perf_counter() - start) * 1000.0, 2)
+
+        debug = [
+            {
+                "label": item.chunk.citation_label,
+                "dense_rank": item.dense_rank,
+                "bm25_rank": item.bm25_rank,
+                "rrf_score": round(item.rrf_score, 5),
+                "rerank_score": round(item.rerank_score, 4),
+            }
+            for item in retrieved
+        ]
+        return QueryResponse(
+            question=request.question,
+            answer=answer,
+            abstained=abstained,
+            citations=citations,
+            backend_used=backend_used,
+            latency_ms=latency_ms,
+            retrieval_debug=debug,
+        )
+
+    def close(self) -> None:
+        self.retriever.close()
