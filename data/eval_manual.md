@@ -4,18 +4,18 @@ These 13 questions and results were **judged by hand** (not scored automatically
 
 - **Expected behavior:** Questions 1–10 should be **answered**; questions 11–13 should be **refused**.
 - **Paper only** (`data/corpus/The_Next_Hyper-connected_Experience_for_All.pdf`): **11/13 pass** (questions 5 and 7 fail; all others pass).
-- **With AI summaries** (Samsung 6G white paper PDF + old summaries in `data/summaries/`): **11/13 pass** (questions 7 and 13 fail; all others pass).
+- **With short sample summaries (not official specifications)** (Samsung 6G white paper PDF + old summaries in `data/summaries/`): **11/13 pass** (questions 7 and 13 fail; all others pass).
 
 ## Summary
 
 | Run | Passed | Failed Questions |
 |---|---:|---|
 | **Paper only** | 11 / 13 | 5, 7 |
-| **With AI summaries** | 11 / 13 | 7, 13 |
+| **With short sample summaries (not official specifications)** | 11 / 13 | 7, 13 |
 
 ## Question-by-Question Results
 
-| # | Question | Expected | Paper only | With AI summaries |
+| # | Question | Expected | Paper only | With short sample summaries (not official specifications) |
 |---:|---|---|---|---|
 | 1 | What peak data rate does 6G target? | Answer | Pass | Pass |
 | 2 | What user-experienced data rate does 6G target? | Answer | Pass | Pass |
