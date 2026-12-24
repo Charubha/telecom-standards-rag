@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import uuid
 from pathlib import Path
@@ -200,7 +201,7 @@ def load_corpus(
     if not corpus_dir.exists():
         raise FileNotFoundError(f"Corpus directory not found: {corpus_dir}")
 
-    for path in sorted(corpus_dir.iterdir()):
+    for path in sorted(corpus_dir.rglob("*")):
         if not path.is_file():
             continue
         if path.name.lower() == "readme.md":
@@ -262,9 +263,9 @@ class IndexManifest:
             if self.index_target is not None
             else self.entries
         )
-        self.manifest_path.write_text(
-            json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8"
-        )
+        tmp_path = self.manifest_path.with_suffix(self.manifest_path.suffix + ".tmp")
+        tmp_path.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
+        os.replace(tmp_path, self.manifest_path)
 
     def classify(self, meta: DocumentMetadata, force: bool = False) -> str:
         """Return 'added', 'updated', or 'unchanged'."""

@@ -40,6 +40,9 @@ class Settings(BaseSettings):
     rrf_k: int = 60
     min_rerank_score: float = 0.15
 
+    # Optional API key protecting POST /ingest (empty = disabled for local dev)
+    ingest_api_key: str = ""
+
     # LLM Generation ("auto", "cloudflare", "gemini", or "extractive")
     llm_backend: str = "auto"
     cloudflare_account_id: str = ""

@@ -55,6 +55,8 @@ def main() -> None:
         "use_offline_embedder": args.offline,
         "min_rerank_score": args.min_score if args.min_score is not None else (0.30 if args.offline else 0.15),
     }
+    if args.offline:
+        cfg_kwargs["llm_backend"] = "extractive"
     cfg = Settings(**cfg_kwargs)
     pipeline = RAGPipeline(config=cfg)
 
@@ -138,7 +140,7 @@ def main() -> None:
                         cit.label,
                         row.get("expected_doc_id"),
                         row.get("expected_version"),
-                        None,
+                        row.get("expected_section_substr"),
                     ) and cit.label in resp.answer:
                         cited_ok = True
                         break
@@ -167,8 +169,8 @@ def main() -> None:
         summary = {
             "timestamp_utc": datetime.now(timezone.utc).isoformat(),
             "mode": suffix,
-            "embedding_model": "offline-hash-384" if args.offline else cfg.embedding_model,
-            "reranker_model": "lexical-overlap-reranker" if args.offline else cfg.reranker_model,
+            "embedding_model": pipeline.embedder.model_name,
+            "reranker_model": pipeline.reranker.name,
             "min_rerank_score": cfg.min_rerank_score,
             "top_k": args.top_k,
             "num_answerable": answerable_total,

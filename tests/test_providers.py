@@ -263,6 +263,96 @@ def test_generate_answer_returns_only_used_citations():
     assert all(c.label in ans_ext for c in cit_ext)
 
 
+def test_invalid_embedding_backend_and_offline_model_name():
+    assert OfflineHashEmbedder(dimension=128).model_name == "offline-hash-128"
+    with pytest.raises(ValueError, match="Invalid EMBEDDING_BACKEND"):
+        build_embedder(backend="typo-backend")
+
+
+def test_explicit_llm_backend_missing_credentials_raises():
+    with pytest.raises(ValueError, match="CLOUDFLARE_ACCOUNT_ID"):
+        generate_answer(
+            question="What is 6G?",
+            retrieved=_sample_retrieved(),
+            llm_backend="cloudflare",
+        )
+    with pytest.raises(ValueError, match="GEMINI_API_KEY"):
+        generate_answer(
+            question="What is 6G?",
+            retrieved=_sample_retrieved(),
+            llm_backend="gemini",
+        )
+    with pytest.raises(ValueError, match="Invalid LLM_BACKEND"):
+        generate_answer(
+            question="What is 6G?",
+            retrieved=_sample_retrieved(),
+            llm_backend="unknown",
+        )
+
+
+def test_gemini_uses_header_key_and_masks_errors():
+    from app.generator import generate_with_gemini
+
+    secret = "gem-super-secret"
+    err_resp = MagicMock()
+    err_resp.status_code = 403
+    with patch("app.generator.httpx.post", return_value=err_resp) as post:
+        with pytest.raises(RuntimeError, match="HTTP 403") as exc_info:
+            generate_with_gemini(
+                question="What is 6G?",
+                retrieved=_sample_retrieved(),
+                api_key=secret,
+            )
+    assert "params" not in post.call_args.kwargs
+    assert post.call_args.kwargs["headers"]["x-goog-api-key"] == secret
+    assert secret not in str(exc_info.value)
+
+
+def test_remote_payload_indexes_ensured_on_existing_collection(tmp_path: Path):
+    fake_client = MagicMock()
+    fake_client.get_collections.return_value = SimpleNamespace(
+        collections=[SimpleNamespace(name="telecom_remote")]
+    )
+    fake_client.get_collection.return_value = SimpleNamespace(
+        config=SimpleNamespace(params=SimpleNamespace(vectors=SimpleNamespace(size=384)))
+    )
+    fake_client.scroll.return_value = ([], None)
+
+    with patch("app.retrieval.QdrantClient", return_value=fake_client):
+        retriever = HybridRetriever(
+            qdrant_path=tmp_path / "unused",
+            collection_name="telecom_remote",
+            embedder=OfflineHashEmbedder(dimension=384),
+            reranker=LexicalOverlapReranker(),
+            qdrant_url="https://example.cloud.qdrant.io",
+            qdrant_api_key="secret-key",
+        )
+        retriever.close()
+
+    fake_client.create_collection.assert_not_called()
+    indexed_fields = [c.kwargs["field_name"] for c in fake_client.create_payload_index.call_args_list]
+    assert indexed_fields == ["doc_id", "version", "release"]
+
+
+def test_hybrid_retriever_batches_upserts(tmp_path: Path):
+    base = _sample_retrieved()[0].chunk
+    chunks = [
+        base.model_copy(update={"chunk_id": f"00000000-0000-0000-0000-{i:012d}", "chunk_index": i})
+        for i in range(5)
+    ]
+    retriever = HybridRetriever(
+        qdrant_path=tmp_path / "qdrant",
+        collection_name="batch_test",
+        embedder=OfflineHashEmbedder(),
+        reranker=LexicalOverlapReranker(),
+    )
+    with patch.object(retriever.client, "upsert", wraps=retriever.client.upsert) as spy:
+        retriever.upsert_chunks(chunks, batch_size=2)
+    assert spy.call_count == 3
+    assert retriever.count_chunks() == 5
+    retriever.close()
+
+
 def test_hybrid_retriever_uses_remote_qdrant_url_and_creates_payload_indexes(tmp_path: Path):
     fake_client = MagicMock()
     fake_client.get_collections.return_value = SimpleNamespace(collections=[])

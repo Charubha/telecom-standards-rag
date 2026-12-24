@@ -7,8 +7,8 @@ import re
 import httpx
 
 from app.cloudflare import CloudflareAPIError, post_cloudflare_json
-from app.retrieval import tokenize
 from app.schemas import Citation, RetrievedChunk
+from app.text_utils import resolve_llm_backend, tokenize
 
 ABSTENTION_MESSAGE = (
     "I cannot answer this question based on the indexed telecommunications standards documents."
@@ -79,7 +79,6 @@ def generate_extractive(question: str, retrieved: list[RetrievedChunk]) -> str:
 
     scored_sentences.sort(key=lambda t: t[0], reverse=True)
     selected: list[str] = []
-    seen_labels: set[str] = set()
     used_sentences: set[str] = set()
 
     for _, sentence, label in scored_sentences:
@@ -87,7 +86,6 @@ def generate_extractive(question: str, retrieved: list[RetrievedChunk]) -> str:
             continue
         used_sentences.add(sentence)
         selected.append(f"{sentence} {label}")
-        seen_labels.add(label)
         if len(selected) >= 3:
             break
 
@@ -127,14 +125,26 @@ def generate_with_gemini(
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {"temperature": 0.1, "maxOutputTokens": 512},
     }
-    response = httpx.post(
-        url,
-        params={"key": api_key},
-        json=payload,
-        timeout=timeout_seconds,
-    )
-    response.raise_for_status()
-    data = response.json()
+    try:
+        response = httpx.post(
+            url,
+            headers={"x-goog-api-key": api_key},
+            json=payload,
+            timeout=timeout_seconds,
+        )
+    except httpx.TimeoutException as exc:
+        raise RuntimeError(f"Gemini API request timed out after {timeout_seconds}s.") from exc
+    except httpx.RequestError as exc:
+        raise RuntimeError(f"Could not reach Gemini API ({exc.__class__.__name__}).") from exc
+
+    if response.status_code >= 400:
+        raise RuntimeError(f"Gemini API request failed (HTTP {response.status_code}).")
+
+    try:
+        data = response.json()
+    except ValueError as exc:
+        raise RuntimeError("Gemini API returned invalid JSON.") from exc
+
     text = (
         data.get("candidates", [{}])[0]
         .get("content", {})
@@ -202,19 +212,14 @@ def generate_answer(
         return ABSTENTION_MESSAGE, True, [], "abstention-gate"
 
     citations = build_citations(retrieved)
-    resolved_backend = llm_backend.lower()
-    if resolved_backend == "auto":
-        if cloudflare_account_id and cloudflare_api_token:
-            resolved_backend = "cloudflare"
-        elif gemini_api_key:
-            resolved_backend = "gemini"
-        else:
-            resolved_backend = "extractive"
+    resolved_backend = resolve_llm_backend(
+        llm_backend=llm_backend,
+        cloudflare_account_id=cloudflare_account_id,
+        cloudflare_api_token=cloudflare_api_token,
+        gemini_api_key=gemini_api_key,
+    )
 
     if resolved_backend == "cloudflare":
-        if not (cloudflare_account_id and cloudflare_api_token):
-            answer = generate_extractive(question, retrieved)
-            return answer, False, filter_used_citations(answer, citations), "extractive-fallback"
         answer, abstained = generate_with_cloudflare(
             question=question,
             retrieved=retrieved,
@@ -227,9 +232,6 @@ def generate_answer(
         return answer, abstained, used, f"cloudflare:{cloudflare_model}"
 
     if resolved_backend == "gemini":
-        if not gemini_api_key:
-            answer = generate_extractive(question, retrieved)
-            return answer, False, filter_used_citations(answer, citations), "extractive-fallback"
         answer, abstained = generate_with_gemini(
             question=question,
             retrieved=retrieved,

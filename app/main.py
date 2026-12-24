@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+import hmac
 from pathlib import Path
 from typing import Optional
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from app.cloudflare import CloudflareAPIError
 from app.config import Settings, settings
 from app.pipeline import RAGPipeline
 from app.schemas import IngestRequest, IngestResponse, QueryRequest, QueryResponse
+from app.text_utils import resolve_llm_backend
 
 
 def create_app(custom_settings: Optional[Settings] = None) -> FastAPI:
@@ -31,7 +33,7 @@ def create_app(custom_settings: Optional[Settings] = None) -> FastAPI:
         title="Telecommunications Standards Retrieval System",
         description=(
             "Citation-grounded hybrid RAG service (Qdrant + BM25 + RRF + Cross-Encoder) "
-            "for 3GPP specifications and Samsung 6G research documents."
+            "for telecommunications standards documents."
         ),
         version="1.0.0",
         lifespan=lifespan,
@@ -47,23 +49,17 @@ def create_app(custom_settings: Optional[Settings] = None) -> FastAPI:
     @app.get("/health")
     def health() -> dict:
         pipeline = get_pipeline()
-        backend_cfg = active_settings.llm_backend.lower()
-        has_cf = bool(
-            active_settings.cloudflare_account_id and active_settings.cloudflare_api_token
+        active_llm = resolve_llm_backend(
+            llm_backend=active_settings.llm_backend,
+            cloudflare_account_id=active_settings.cloudflare_account_id,
+            cloudflare_api_token=active_settings.cloudflare_api_token,
+            gemini_api_key=active_settings.gemini_api_key,
         )
-        if backend_cfg == "cloudflare" or (backend_cfg == "auto" and has_cf):
-            active_llm = "cloudflare" if has_cf else "extractive-fallback"
-        elif backend_cfg == "gemini" or (
-            backend_cfg == "auto" and active_settings.gemini_api_key
-        ):
-            active_llm = "gemini" if active_settings.gemini_api_key else "extractive-fallback"
-        else:
-            active_llm = "extractive"
 
         embed_backend = (
             "offline"
             if active_settings.use_offline_embedder
-            else active_settings.embedding_backend.lower()
+            else active_settings.embedding_backend.lower().strip()
         )
         return {
             "status": "ok",
@@ -83,7 +79,14 @@ def create_app(custom_settings: Optional[Settings] = None) -> FastAPI:
         return {"count": len(docs), "documents": docs}
 
     @app.post("/ingest", response_model=IngestResponse)
-    def ingest(request: IngestRequest) -> IngestResponse:
+    def ingest(
+        request: IngestRequest,
+        x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
+    ) -> IngestResponse:
+        if active_settings.ingest_api_key:
+            provided = x_api_key or ""
+            if not hmac.compare_digest(provided, active_settings.ingest_api_key):
+                raise HTTPException(status_code=401, detail="Invalid or missing X-API-Key.")
         corpus_path: Optional[Path] = None
         if request.corpus_dir:
             allowed_root = active_settings.corpus_dir.resolve()

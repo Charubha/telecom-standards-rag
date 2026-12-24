@@ -112,3 +112,16 @@ def test_index_manifest_handles_legacy_flat_format(tmp_path):
     reloaded = IndexManifest(manifest_path, expected_target=target)
     assert reloaded.entries == {}
     assert reloaded.classify(meta) == "added"
+
+
+def test_manifest_atomic_save_leaves_no_tmp_file(tmp_path):
+    manifest_path = tmp_path / "manifest.json"
+    corpus = load_corpus(Path("data/summaries"))
+    meta, chunks = corpus[0]
+
+    manifest = IndexManifest(manifest_path)
+    manifest.record(meta, [c.chunk_id for c in chunks])
+    manifest.save()
+
+    assert manifest_path.exists()
+    assert not manifest_path.with_suffix(".json.tmp").exists()

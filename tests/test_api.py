@@ -148,8 +148,9 @@ def test_ingest_rejects_folder_outside_corpus_dir(tmp_path: Path):
 
     cfg = _make_test_settings(tmp_path).model_copy(update={"corpus_dir": corpus_dir})
     with TestClient(create_app(cfg)) as client:
+        # Root ingest is recursive, so both parent and nested docs are indexed.
         assert client.post("/ingest", json={}).status_code == 200
-        assert client.get("/documents").json()["count"] == 1
+        assert client.get("/documents").json()["count"] == 2
 
         # Absolute folder outside corpus_dir is rejected.
         bad_abs = client.post("/ingest", json={"corpus_dir": str(outside_dir)})
@@ -168,6 +169,17 @@ def test_ingest_rejects_folder_outside_corpus_dir(tmp_path: Path):
         assert ok_sub.status_code == 200
         assert ok_sub.json()["removed"] == []
         assert client.get("/documents").json()["count"] == 2
+
+
+def test_ingest_requires_api_key_when_configured(tmp_path: Path):
+    cfg = _make_test_settings(tmp_path).model_copy(update={"ingest_api_key": "dev-secret-key"})
+    with TestClient(create_app(cfg)) as client:
+        assert client.post("/ingest", json={}).status_code == 401
+        assert (
+            client.post("/ingest", json={}, headers={"X-API-Key": "wrong-key"}).status_code == 401
+        )
+        ok = client.post("/ingest", json={}, headers={"X-API-Key": "dev-secret-key"})
+        assert ok.status_code == 200
 
 
 def test_ingest_prunes_removed_document_and_keeps_data_on_errors(tmp_path: Path):

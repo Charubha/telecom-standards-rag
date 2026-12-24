@@ -4,12 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import math
-import re
 from typing import Protocol
 
 from app.cloudflare import CloudflareAPIError, post_cloudflare_json
-
-TOKEN_RE = re.compile(r"[a-zA-Z0-9]+(?:[._-][a-zA-Z0-9]+)*")
+from app.text_utils import TOKEN_RE
 
 
 class Embedder(Protocol):
@@ -43,7 +41,7 @@ class OfflineHashEmbedder:
     """Deterministic local hashing embedder for fast CI/unit tests without downloads."""
 
     def __init__(self, dimension: int = 384) -> None:
-        self.model_name = "offline-hash-384"
+        self.model_name = f"offline-hash-{dimension}"
         self.dimension = dimension
 
     def embed_texts(self, texts: list[str]) -> list[list[float]]:
@@ -132,7 +130,7 @@ def build_embedder(
     cloudflare_dim: int = 768,
     timeout_seconds: float = 20.0,
 ) -> Embedder:
-    resolved = "offline" if use_offline else backend.lower()
+    resolved = "offline" if use_offline else backend.lower().strip()
     if resolved == "offline":
         return OfflineHashEmbedder(dimension=offline_dim)
     if resolved == "cloudflare":
@@ -143,4 +141,8 @@ def build_embedder(
             dimension=cloudflare_dim,
             timeout_seconds=timeout_seconds,
         )
-    return SentenceTransformerEmbedder(model_name=model_name)
+    if resolved == "local":
+        return SentenceTransformerEmbedder(model_name=model_name)
+    raise ValueError(
+        f"Invalid EMBEDDING_BACKEND '{backend}'. Expected one of: local, cloudflare, offline."
+    )

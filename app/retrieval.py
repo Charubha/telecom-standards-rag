@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-import re
 from pathlib import Path
 from typing import Optional, Protocol
 
@@ -12,13 +11,7 @@ from rank_bm25 import BM25Okapi
 
 from app.embeddings import Embedder
 from app.schemas import Chunk, RetrievedChunk
-
-TOKEN_RE = re.compile(r"[a-zA-Z0-9]+(?:[._-][a-zA-Z0-9]+)*")
-
-
-def tokenize(text: str) -> list[str]:
-    """Tokenize while preserving telecom identifiers like 38.300, rrc_inactive, fr2-2."""
-    return TOKEN_RE.findall(text.lower())
+from app.text_utils import TOKEN_RE, tokenize
 
 
 def sigmoid(x: float) -> float:
@@ -182,25 +175,25 @@ class HybridRetriever:
                     distance=models.Distance.COSINE,
                 ),
             )
-            if self.qdrant_url:
-                for field in ("doc_id", "version", "release"):
-                    self.client.create_payload_index(
-                        collection_name=self.collection_name,
-                        field_name=field,
-                        field_schema=models.PayloadSchemaType.KEYWORD,
-                    )
-            return
+        else:
+            info = self.client.get_collection(self.collection_name)
+            vectors_cfg = info.config.params.vectors
+            existing_dim = getattr(vectors_cfg, "size", None)
+            if existing_dim is not None and int(existing_dim) != int(self.embedder.dimension):
+                raise ValueError(
+                    f"Qdrant collection '{self.collection_name}' has vector size {existing_dim}, "
+                    f"but embedding model '{self.embedder.model_name}' produces size {self.embedder.dimension}. "
+                    "Existing data was not deleted. Use a new QDRANT_COLLECTION name, switch back to a "
+                    "matching embedding model, or manually delete/recreate the collection."
+                )
 
-        info = self.client.get_collection(self.collection_name)
-        vectors_cfg = info.config.params.vectors
-        existing_dim = getattr(vectors_cfg, "size", None)
-        if existing_dim is not None and int(existing_dim) != int(self.embedder.dimension):
-            raise ValueError(
-                f"Qdrant collection '{self.collection_name}' has vector size {existing_dim}, "
-                f"but embedding model '{self.embedder.model_name}' produces size {self.embedder.dimension}. "
-                "Existing data was not deleted. Use a new QDRANT_COLLECTION name, switch back to a "
-                "matching embedding model, or manually delete/recreate the collection."
-            )
+        if self.qdrant_url:
+            for field in ("doc_id", "version", "release"):
+                self.client.create_payload_index(
+                    collection_name=self.collection_name,
+                    field_name=field,
+                    field_schema=models.PayloadSchemaType.KEYWORD,
+                )
 
     def count_chunks(self) -> int:
         info = self.client.get_collection(self.collection_name)
@@ -214,19 +207,22 @@ class HybridRetriever:
             points_selector=models.PointIdsList(points=chunk_ids),
         )
 
-    def upsert_chunks(self, chunks: list[Chunk]) -> None:
+    def upsert_chunks(self, chunks: list[Chunk], batch_size: int = 64) -> None:
         if not chunks:
             return
-        vectors = self.embedder.embed_texts([c.text for c in chunks])
-        points = [
-            models.PointStruct(
-                id=chunk.chunk_id,
-                vector=vector,
-                payload=chunk.model_dump(),
-            )
-            for chunk, vector in zip(chunks, vectors)
-        ]
-        self.client.upsert(collection_name=self.collection_name, points=points)
+        step = max(1, batch_size)
+        for start in range(0, len(chunks), step):
+            batch = chunks[start : start + step]
+            vectors = self.embedder.embed_texts([c.text for c in batch])
+            points = [
+                models.PointStruct(
+                    id=chunk.chunk_id,
+                    vector=vector,
+                    payload=chunk.model_dump(),
+                )
+                for chunk, vector in zip(batch, vectors)
+            ]
+            self.client.upsert(collection_name=self.collection_name, points=points)
 
     def rebuild_bm25_index(self) -> None:
         """Load all chunk payloads from Qdrant so BM25 stays synchronized on restart."""
@@ -261,8 +257,6 @@ class HybridRetriever:
         version: Optional[str] = None,
         release: Optional[str] = None,
     ) -> list[Chunk]:
-        if self.count_chunks() == 0:
-            return []
         query_vec = self.embedder.embed_texts([query])[0]
         q_filter = _build_qdrant_filter(doc_id=doc_id, version=version, release=release)
         response = self.client.query_points(

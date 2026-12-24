@@ -99,6 +99,7 @@ class RAGPipeline:
 
             self.retriever.upsert_chunks(chunks)
             self.manifest.record(meta, [c.chunk_id for c in chunks])
+            self.manifest.save()
             chunks_indexed += len(chunks)
             changed = True
 
@@ -112,12 +113,12 @@ class RAGPipeline:
                 if entry is None:
                     continue
                 self.retriever.delete_chunk_ids(list(entry.get("chunk_ids", [])))
+                self.manifest.save()
                 removed.append(f"{entry['doc_id']} v{entry['version']}")
                 changed = True
 
         if changed:
             self.retriever.rebuild_bm25_index()
-            self.manifest.save()
 
         return IngestResponse(
             added=added,
@@ -146,12 +147,13 @@ class RAGPipeline:
 
     def query(self, request: QueryRequest) -> QueryResponse:
         start = time.perf_counter()
+        top_k = request.top_k if request.top_k is not None else self.config.top_k_final
         retrieved = self.retriever.search(
             query=request.question,
             top_k_dense=self.config.top_k_dense,
             top_k_bm25=self.config.top_k_bm25,
             top_k_fused=self.config.top_k_fused,
-            top_k_final=request.top_k,
+            top_k_final=top_k,
             doc_id=request.doc_id,
             version=request.version,
             release=request.release,
