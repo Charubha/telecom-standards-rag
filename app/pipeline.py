@@ -22,6 +22,12 @@ class RAGPipeline:
             use_offline=self.config.use_offline_embedder,
             model_name=self.config.embedding_model,
             offline_dim=self.config.offline_embedding_dim,
+            backend=self.config.embedding_backend,
+            cloudflare_account_id=self.config.cloudflare_account_id,
+            cloudflare_api_token=self.config.cloudflare_api_token,
+            cloudflare_model=self.config.cloudflare_embedding_model,
+            cloudflare_dim=self.config.cloudflare_embedding_dim,
+            timeout_seconds=self.config.llm_timeout_seconds,
         )
         self.reranker = build_reranker(
             use_offline=self.config.use_offline_embedder,
@@ -33,6 +39,8 @@ class RAGPipeline:
             embedder=self.embedder,
             reranker=self.reranker,
             rrf_k=self.config.rrf_k,
+            qdrant_url=self.config.qdrant_url,
+            qdrant_api_key=self.config.qdrant_api_key,
         )
 
     def ingest(
@@ -119,6 +127,9 @@ class RAGPipeline:
             llm_backend=self.config.llm_backend,
             gemini_api_key=self.config.gemini_api_key,
             gemini_model=self.config.gemini_model,
+            cloudflare_account_id=self.config.cloudflare_account_id,
+            cloudflare_api_token=self.config.cloudflare_api_token,
+            cloudflare_model=self.config.cloudflare_model,
             timeout_seconds=self.config.llm_timeout_seconds,
         )
         latency_ms = round((time.perf_counter() - start) * 1000.0, 2)

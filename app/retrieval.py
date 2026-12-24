@@ -148,15 +148,24 @@ class HybridRetriever:
         embedder: Embedder,
         reranker: Reranker,
         rrf_k: int = 60,
+        qdrant_url: str = "",
+        qdrant_api_key: str = "",
     ) -> None:
         self.qdrant_path = qdrant_path
+        self.qdrant_url = qdrant_url.strip()
         self.collection_name = collection_name
         self.embedder = embedder
         self.reranker = reranker
         self.rrf_k = rrf_k
 
-        self.qdrant_path.mkdir(parents=True, exist_ok=True)
-        self.client = QdrantClient(path=str(self.qdrant_path))
+        if self.qdrant_url:
+            self.client = QdrantClient(
+                url=self.qdrant_url,
+                api_key=qdrant_api_key.strip() or None,
+            )
+        else:
+            self.qdrant_path.mkdir(parents=True, exist_ok=True)
+            self.client = QdrantClient(path=str(self.qdrant_path))
         self._ensure_collection()
 
         self._chunks: list[Chunk] = []
@@ -173,6 +182,13 @@ class HybridRetriever:
                     distance=models.Distance.COSINE,
                 ),
             )
+            if self.qdrant_url:
+                for field in ("doc_id", "version", "release"):
+                    self.client.create_payload_index(
+                        collection_name=self.collection_name,
+                        field_name=field,
+                        field_schema=models.PayloadSchemaType.KEYWORD,
+                    )
 
     def count_chunks(self) -> int:
         info = self.client.get_collection(self.collection_name)

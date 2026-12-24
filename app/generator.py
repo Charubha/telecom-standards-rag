@@ -1,4 +1,4 @@
-"""Citation-grounded answer generation with abstention (Gemini API + extractive fallback)."""
+"""Citation-grounded answer generation with abstention (Cloudflare, Gemini, + extractive fallback)."""
 
 from __future__ import annotations
 
@@ -141,6 +141,42 @@ def generate_with_gemini(
     return text, False
 
 
+def generate_with_cloudflare(
+    question: str,
+    retrieved: list[RetrievedChunk],
+    account_id: str,
+    api_token: str,
+    model: str = "@cf/meta/llama-3.1-8b-instruct-fast",
+    timeout_seconds: float = 20.0,
+) -> tuple[str, bool]:
+    """Call Cloudflare Workers AI chat completions API. Returns (answer_text, model_abstained)."""
+    url = f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1/chat/completions"
+    prompt = _build_grounding_prompt(question, retrieved)
+    payload = {
+        "model": model,
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": 0.1,
+        "max_tokens": 512,
+    }
+    response = httpx.post(
+        url,
+        headers={"Authorization": f"Bearer {api_token}"},
+        json=payload,
+        timeout=timeout_seconds,
+    )
+    response.raise_for_status()
+    data = response.json()
+    text = (
+        data.get("choices", [{}])[0]
+        .get("message", {})
+        .get("content", "")
+        .strip()
+    )
+    if not text or text.upper().startswith("ABSTAIN"):
+        return ABSTENTION_MESSAGE, True
+    return text, False
+
+
 def generate_answer(
     question: str,
     retrieved: list[RetrievedChunk],
@@ -148,6 +184,9 @@ def generate_answer(
     llm_backend: str = "auto",
     gemini_api_key: str = "",
     gemini_model: str = "gemini-2.5-flash",
+    cloudflare_account_id: str = "",
+    cloudflare_api_token: str = "",
+    cloudflare_model: str = "@cf/meta/llama-3.1-8b-instruct-fast",
     timeout_seconds: float = 20.0,
 ) -> tuple[str, bool, list[Citation], str]:
     """Return (answer, abstained, citations, backend_used)."""
@@ -157,7 +196,26 @@ def generate_answer(
     citations = build_citations(retrieved)
     resolved_backend = llm_backend.lower()
     if resolved_backend == "auto":
-        resolved_backend = "gemini" if gemini_api_key else "extractive"
+        if cloudflare_account_id and cloudflare_api_token:
+            resolved_backend = "cloudflare"
+        elif gemini_api_key:
+            resolved_backend = "gemini"
+        else:
+            resolved_backend = "extractive"
+
+    if resolved_backend == "cloudflare":
+        if not (cloudflare_account_id and cloudflare_api_token):
+            answer = generate_extractive(question, retrieved)
+            return answer, False, citations, "extractive-fallback"
+        answer, abstained = generate_with_cloudflare(
+            question=question,
+            retrieved=retrieved,
+            account_id=cloudflare_account_id,
+            api_token=cloudflare_api_token,
+            model=cloudflare_model,
+            timeout_seconds=timeout_seconds,
+        )
+        return answer, abstained, ([] if abstained else citations), f"cloudflare:{cloudflare_model}"
 
     if resolved_backend == "gemini":
         if not gemini_api_key:

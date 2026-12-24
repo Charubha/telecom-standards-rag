@@ -11,9 +11,11 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    # Paths
+    # Paths & Qdrant connection
     corpus_dir: Path = Path("data/corpus")
     qdrant_path: Path = Path("storage/qdrant")
+    qdrant_url: str = ""
+    qdrant_api_key: str = ""
     index_manifest_path: Path = Path("storage/index_manifest.json")
     qdrant_collection: str = "telecom_standards"
 
@@ -21,8 +23,11 @@ class Settings(BaseSettings):
     max_chunk_chars: int = 900
     chunk_overlap_chars: int = 120
 
-    # Embeddings & Reranking
+    # Embeddings & Reranking ("local", "cloudflare", or "offline")
+    embedding_backend: str = "local"
     embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
+    cloudflare_embedding_model: str = "@cf/baai/bge-base-en-v1.5"
+    cloudflare_embedding_dim: int = 768
     reranker_model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
     use_offline_embedder: bool = False
     offline_embedding_dim: int = 384
@@ -35,8 +40,11 @@ class Settings(BaseSettings):
     rrf_k: int = 60
     min_rerank_score: float = 0.15
 
-    # LLM Generation ("auto", "gemini", or "extractive")
+    # LLM Generation ("auto", "cloudflare", "gemini", or "extractive")
     llm_backend: str = "auto"
+    cloudflare_account_id: str = ""
+    cloudflare_api_token: str = ""
+    cloudflare_model: str = "@cf/meta/llama-3.1-8b-instruct-fast"
     gemini_api_key: str = ""
     gemini_model: str = "gemini-2.5-flash"
     llm_timeout_seconds: float = 20.0

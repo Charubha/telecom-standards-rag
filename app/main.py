@@ -41,17 +41,33 @@ def create_app(custom_settings: Optional[Settings] = None) -> FastAPI:
     @app.get("/health")
     def health() -> dict:
         pipeline = get_pipeline()
+        backend_cfg = active_settings.llm_backend.lower()
+        has_cf = bool(
+            active_settings.cloudflare_account_id and active_settings.cloudflare_api_token
+        )
+        if backend_cfg == "cloudflare" or (backend_cfg == "auto" and has_cf):
+            active_llm = "cloudflare" if has_cf else "extractive-fallback"
+        elif backend_cfg == "gemini" or (
+            backend_cfg == "auto" and active_settings.gemini_api_key
+        ):
+            active_llm = "gemini" if active_settings.gemini_api_key else "extractive-fallback"
+        else:
+            active_llm = "extractive"
+
+        embed_backend = (
+            "offline"
+            if active_settings.use_offline_embedder
+            else active_settings.embedding_backend.lower()
+        )
         return {
             "status": "ok",
             "collection": active_settings.qdrant_collection,
+            "qdrant_mode": "remote" if active_settings.qdrant_url.strip() else "local",
             "indexed_chunks": pipeline.retriever.count_chunks(),
             "indexed_documents": len(pipeline.manifest.entries),
-            "llm_backend": (
-                "gemini"
-                if active_settings.llm_backend == "gemini"
-                or (active_settings.llm_backend == "auto" and active_settings.gemini_api_key)
-                else "extractive"
-            ),
+            "llm_backend": active_llm,
+            "embedding_backend": embed_backend,
+            "embedding_model": pipeline.embedder.model_name,
             "offline_embedder": active_settings.use_offline_embedder,
         }
 
