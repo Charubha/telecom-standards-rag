@@ -14,7 +14,29 @@ from app.parsers import SUPPORTED_EXTENSIONS, extract_document_text
 from app.schemas import Chunk, DocumentMetadata
 
 HEADING_RE = re.compile(r"^(#{1,4})\s+(.+?)\s*$")
+THREE_GPP_STEM_RE = re.compile(r"^(\d{2})(\d{3})-([a-z])([0-9a-z])([0-9a-z])$", re.IGNORECASE)
 NAMESPACE_UUID = uuid.UUID("7a4b5d10-3830-4679-9abc-1234567890ef")
+
+
+def _base36_digit(ch: str) -> int:
+    return int(ch, 36)
+
+
+def parse_3gpp_filename_metadata(stem: str) -> dict[str, str]:
+    """Infer doc_id, version, release, and source from 3GPP filenames like 38300-hi0."""
+    match = THREE_GPP_STEM_RE.match(stem.strip())
+    if not match:
+        return {}
+    series, spec_num, rel_ch, minor_ch, edit_ch = match.groups()
+    rel = _base36_digit(rel_ch)
+    minor = _base36_digit(minor_ch)
+    editorial = _base36_digit(edit_ch)
+    return {
+        "doc_id": f"3GPP-TS-{series}.{spec_num}",
+        "source": "3GPP",
+        "version": f"{rel}.{minor}.{editorial}",
+        "release": f"Rel-{rel}",
+    }
 
 
 def compute_sha256(text: str) -> str:
@@ -203,14 +225,15 @@ def load_and_chunk_file(
     raw_text = _extract_raw_text(file_path, pdf_parser=pdf_parser)
     content_hash = compute_sha256(raw_text)
     frontmatter, body = parse_frontmatter(raw_text)
+    inferred = parse_3gpp_filename_metadata(file_path.stem)
 
     stem_doc_id = file_path.stem.upper().replace("_", "-")
     meta = DocumentMetadata(
-        doc_id=frontmatter.get("doc_id", stem_doc_id),
+        doc_id=frontmatter.get("doc_id", inferred.get("doc_id", stem_doc_id)),
         title=frontmatter.get("title", file_path.stem),
-        source=frontmatter.get("source", "Local Corpus"),
-        version=frontmatter.get("version", "1.0"),
-        release=frontmatter.get("release", "unspecified"),
+        source=frontmatter.get("source", inferred.get("source", "Local Corpus")),
+        version=frontmatter.get("version", inferred.get("version", "1.0")),
+        release=frontmatter.get("release", inferred.get("release", "unspecified")),
         effective_date=frontmatter.get("effective_date", ""),
         file_path=str(file_path),
         content_hash=content_hash,

@@ -107,7 +107,7 @@ def _render_paragraph_runs(paragraph) -> str:
             parts.append(text)
 
     flush_scripts()
-    return "".join(parts).strip()
+    return re.sub(r"[ \t]+", " ", "".join(parts)).strip()
 
 
 def _heading_level(paragraph) -> int | None:

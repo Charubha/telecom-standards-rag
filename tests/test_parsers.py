@@ -51,6 +51,42 @@ def test_parse_docx_preserves_headings_superscripts_and_tables(tmp_path: Path):
     assert md.index("# 5.2 Performance Requirements") < md.index("10^7") < md.index("| KPI | Target |")
 
 
+def test_parse_docx_normalizes_tabs_in_headings(tmp_path: Path):
+    docx_path = tmp_path / "tab_heading.docx"
+    doc = Document()
+    doc.add_heading("6\tLayer 2", level=1)
+    doc.add_paragraph("Body\ttext   here.")
+    doc.save(str(docx_path))
+
+    md = parse_docx(docx_path)
+    assert "# 6 Layer 2" in md
+    assert "\t" not in md
+
+
+def test_parse_3gpp_filename_metadata():
+    from app.ingestion import parse_3gpp_filename_metadata
+
+    assert parse_3gpp_filename_metadata("38300-hi0") == {
+        "doc_id": "3GPP-TS-38.300",
+        "source": "3GPP",
+        "version": "17.18.0",
+        "release": "Rel-17",
+    }
+    assert parse_3gpp_filename_metadata("38300-ic0") == {
+        "doc_id": "3GPP-TS-38.300",
+        "source": "3GPP",
+        "version": "18.12.0",
+        "release": "Rel-18",
+    }
+    assert parse_3gpp_filename_metadata("23501-h80") == {
+        "doc_id": "3GPP-TS-23.501",
+        "source": "3GPP",
+        "version": "17.8.0",
+        "release": "Rel-17",
+    }
+    assert parse_3gpp_filename_metadata("The_Next_Hyper-connected_Experience_for_All") == {}
+
+
 def test_chunk_section_text_repeats_markdown_table_headers():
     rows = ["| Metric | Value |", "| --- | --- |"] + [
         f"| Metric number {i} | Value {i * 10} Gbps |" for i in range(10)
