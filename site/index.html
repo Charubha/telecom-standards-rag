@@ -379,6 +379,115 @@
     ol.steps li strong { display: block; color: var(--fg); margin-bottom: 3px; font-size: 14.5px; }
     ol.steps li span { font-size: 13.5px; color: var(--fg-2); line-height: 1.5; }
 
+    /* Provider icon cards */
+    .provider-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 24px;
+    }
+    .prov-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 13px;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      background: var(--bg);
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--fg-2);
+      transition: border-color 0.16s var(--ease), color 0.16s var(--ease);
+    }
+    .prov-pill:hover { border-color: var(--border-strong); color: var(--fg); }
+    .prov-icon {
+      width: 18px;
+      height: 18px;
+      object-fit: contain;
+      flex-shrink: 0;
+      filter: grayscale(100%) contrast(1.05);
+      opacity: 0.85;
+      transition: filter 0.18s var(--ease), opacity 0.18s var(--ease);
+    }
+    html[data-theme="dark"] .prov-icon {
+      filter: grayscale(100%) brightness(1.8);
+    }
+    .prov-pill:hover .prov-icon,
+    .prov-card:hover .prov-icon {
+      filter: none;
+      opacity: 1;
+    }
+    .prov-card {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      transition: border-color 0.18s var(--ease), box-shadow 0.18s var(--ease);
+    }
+    .prov-card:hover {
+      border-color: var(--border-strong);
+      box-shadow: var(--shadow);
+    }
+    .prov-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .prov-head-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .prov-icon-box {
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+    .prov-icon-box .prov-icon { width: 19px; height: 19px; }
+    .prov-name { font-size: 14.5px; font-weight: 600; color: var(--fg); letter-spacing: -0.015em; }
+    .prov-role { font-size: 11px; color: var(--fg-3); }
+    .prov-badge {
+      font-size: 10.5px;
+      font-weight: 500;
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      color: var(--fg-3);
+      background: var(--bg-subtle);
+      white-space: nowrap;
+    }
+    .prov-steps {
+      margin: 0;
+      padding-left: 18px;
+      font-size: 13px;
+      line-height: 1.55;
+      color: var(--fg-2);
+    }
+    .prov-steps li { margin-bottom: 4px; }
+    .prov-steps li:last-child { margin-bottom: 0; }
+    .prov-env {
+      font-family: var(--mono);
+      font-size: 11px;
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 9px 11px;
+      color: var(--fg);
+      line-height: 1.55;
+      white-space: pre-wrap;
+      word-break: break-all;
+      margin-top: auto;
+    }
+
     footer {
       padding: 40px 0 60px;
       border-top: 1px solid var(--border);
@@ -412,6 +521,7 @@
         <a href="#architecture">Architecture</a>
         <a href="#engineering">Engineering</a>
         <a href="#evaluation">Evaluation</a>
+        <a href="#providers">Providers</a>
         <a href="#api">API &amp; Deploy</a>
         <a href="#limitations">Limits</a>
         <a href="https://github.com/Charubha/telecom-standards-rag" target="_blank" rel="noopener">GitHub ↗</a>
@@ -643,6 +753,172 @@ def tokenize(text: str) -> list[str]:
           <h4>Automated Test Suite</h4>
           <p><strong>50 / 50 passing</strong> in ~3.2s offline via <code>pytest -q</code>, covering parsers, grid tables, incremental manifest, API security, providers, and Weaviate validation.</p>
         </div>
+      </div>
+    </section>
+
+    <!-- Providers & Configuration -->
+    <section id="providers" class="block">
+      <div class="prose-col">
+        <div class="sec-kicker">Providers &amp; Configuration</div>
+        <h2>Configure every external service step by step.</h2>
+        <p>
+          All secrets live strictly in your local, gitignored <code>.env</code> file. You can run completely offline with local Qdrant and Hugging Face models, or wire in Cloudflare Workers AI, Weaviate Cloud, Gemini, and Inferway. Hover any icon to preview its brand color.
+        </p>
+      </div>
+
+      <div class="provider-strip" aria-label="Technology stack icons">
+        <span class="prov-pill"><img class="prov-icon" src="assets/icons/python.svg" alt="Python" />Python 3.13</span>
+        <span class="prov-pill"><img class="prov-icon" src="assets/icons/fastapi.svg" alt="FastAPI" />FastAPI</span>
+        <span class="prov-pill"><img class="prov-icon" src="assets/icons/pydantic.svg" alt="Pydantic" />Pydantic v2</span>
+        <span class="prov-pill"><img class="prov-icon" src="assets/icons/cloudflare.svg" alt="Cloudflare" />Cloudflare AI</span>
+        <span class="prov-pill"><img class="prov-icon" src="assets/icons/meta.svg" alt="Meta Llama" />Llama 3.1 8B</span>
+        <span class="prov-pill"><img class="prov-icon" src="assets/icons/qdrant.svg" alt="Qdrant" />Qdrant</span>
+        <span class="prov-pill"><img class="prov-icon" src="assets/icons/weaviate.svg" alt="Weaviate" />Weaviate Cloud</span>
+        <span class="prov-pill"><img class="prov-icon" src="assets/icons/huggingface.svg" alt="Hugging Face" />Hugging Face</span>
+        <span class="prov-pill"><img class="prov-icon" src="assets/icons/googlegemini.svg" alt="Google Gemini" />Gemini 2.5</span>
+        <span class="prov-pill"><img class="prov-icon" src="assets/icons/inferway.svg" alt="Inferway" />Inferway</span>
+        <span class="prov-pill"><img class="prov-icon" src="assets/icons/qwen.svg" alt="Qwen" />Qwen Judge</span>
+        <span class="prov-pill"><img class="prov-icon" src="assets/icons/docker.svg" alt="Docker" />Docker</span>
+        <span class="prov-pill"><img class="prov-icon" src="assets/icons/pytest.svg" alt="pytest" />pytest</span>
+        <span class="prov-pill"><img class="prov-icon" src="assets/icons/githubactions.svg" alt="GitHub Actions" />GitHub Pages</span>
+      </div>
+
+      <div class="grid-2" style="margin-top:28px;">
+        <article class="prov-card">
+          <div class="prov-head">
+            <div class="prov-head-left">
+              <div class="prov-icon-box"><img class="prov-icon" src="assets/icons/cloudflare.svg" alt="Cloudflare" /></div>
+              <div>
+                <div class="prov-name">Cloudflare Workers AI</div>
+                <div class="prov-role">Embeddings + Llama 3.1 8B LLM</div>
+              </div>
+            </div>
+            <span class="prov-badge">Default LLM</span>
+          </div>
+          <ol class="prov-steps">
+            <li>Open the Cloudflare Dashboard and copy your <strong>Account ID</strong> from the URL or right sidebar.</li>
+            <li>Go to <strong>My Profile → API Tokens → Create Token</strong>.</li>
+            <li>Grant <strong>Workers AI: Read</strong> and <strong>Workers AI: Edit</strong> permissions, then copy the token.</li>
+            <li>Paste both values into <code>.env</code> and set a fresh <code>QDRANT_COLLECTION</code> when switching to 768-d embeddings.</li>
+          </ol>
+          <div class="prov-env">LLM_BACKEND=cloudflare
+EMBEDDING_BACKEND=cloudflare
+CLOUDFLARE_ACCOUNT_ID=&lt;your-account-id&gt;
+CLOUDFLARE_API_TOKEN=&lt;your-api-token&gt;
+CLOUDFLARE_MODEL=@cf/meta/llama-3.1-8b-instruct-fast
+CLOUDFLARE_EMBEDDING_MODEL=@cf/baai/bge-base-en-v1.5
+CLOUDFLARE_EMBEDDING_DIM=768</div>
+        </article>
+
+        <article class="prov-card">
+          <div class="prov-head">
+            <div class="prov-head-left">
+              <div class="prov-icon-box"><img class="prov-icon" src="assets/icons/weaviate.svg" alt="Weaviate" /></div>
+              <div>
+                <div class="prov-name">Weaviate Cloud</div>
+                <div class="prov-role">Managed vector database (BYO vectors)</div>
+              </div>
+            </div>
+            <span class="prov-badge">Optional Cloud</span>
+          </div>
+          <ol class="prov-steps">
+            <li>Create a cluster in <strong>Weaviate Cloud Console</strong> (Sandbox or Serverless tier).</li>
+            <li>Copy the cluster's REST endpoint URL (bare host or <code>https://</code>; normalized automatically).</li>
+            <li>Create or copy an Admin API key under <strong>API Keys</strong>.</li>
+            <li>Set <code>VECTOR_BACKEND=weaviate</code> and run <code>python scripts/ingest_sample.py</code> to create the collection with <code>Tokenization.FIELD</code> metadata filters.</li>
+          </ol>
+          <div class="prov-env">VECTOR_BACKEND=weaviate
+WEAVIATE_URL=https://&lt;cluster&gt;.weaviate.cloud
+WEAVIATE_API_KEY=&lt;your-weaviate-key&gt;
+WEAVIATE_COLLECTION=TelecomStandards</div>
+        </article>
+
+        <article class="prov-card">
+          <div class="prov-head">
+            <div class="prov-head-left">
+              <div class="prov-icon-box"><img class="prov-icon" src="assets/icons/qdrant.svg" alt="Qdrant" /></div>
+              <div>
+                <div class="prov-name">Qdrant</div>
+                <div class="prov-role">Embedded disk or remote server</div>
+              </div>
+            </div>
+            <span class="prov-badge">Default Store</span>
+          </div>
+          <ol class="prov-steps">
+            <li>For zero-setup local storage, leave <code>QDRANT_URL</code> empty—vectors save to <code>storage/qdrant</code>.</li>
+            <li>For a local Qdrant server, run <code>docker compose --profile qdrant-server up -d</code>.</li>
+            <li>For Qdrant Cloud, set <code>QDRANT_URL</code> and <code>QDRANT_API_KEY</code>; keyword payload indexes are created automatically.</li>
+          </ol>
+          <div class="prov-env">VECTOR_BACKEND=qdrant
+QDRANT_PATH=storage/qdrant
+QDRANT_URL=
+QDRANT_API_KEY=
+QDRANT_COLLECTION=telecom_standards_cf768</div>
+        </article>
+
+        <article class="prov-card">
+          <div class="prov-head">
+            <div class="prov-head-left">
+              <div class="prov-icon-box"><img class="prov-icon" src="assets/icons/huggingface.svg" alt="Hugging Face" /></div>
+              <div>
+                <div class="prov-name">Hugging Face Hub</div>
+                <div class="prov-role">Datasets &amp; local neural models</div>
+              </div>
+            </div>
+            <span class="prov-badge">Datasets + Models</span>
+          </div>
+          <ol class="prov-steps">
+            <li>Generate a <strong>Read</strong> access token in Hugging Face <strong>Settings → Access Tokens</strong>.</li>
+            <li>Export it temporarily in PowerShell (<code>$env:HF_TOKEN="..."</code>)—do not commit it to Git.</li>
+            <li>Use it with <code>huggingface_hub</code> to download <code>rasoul-nikbakht/TSpec-LLM</code> and <code>netop/TeleQnA</code>.</li>
+            <li>After <code>all-MiniLM-L6-v2</code> and <code>ms-marco-MiniLM-L-6-v2</code> are cached once, run offline with <code>HF_HUB_OFFLINE=1</code>.</li>
+          </ol>
+          <div class="prov-env">EMBEDDING_BACKEND=local
+EMBEDDING_MODEL=sentence-transformers/all-MiniLM-L6-v2
+RERANKER_MODEL=cross-encoder/ms-marco-MiniLM-L-6-v2</div>
+        </article>
+
+        <article class="prov-card">
+          <div class="prov-head">
+            <div class="prov-head-left">
+              <div class="prov-icon-box"><img class="prov-icon" src="assets/icons/inferway.svg" alt="Inferway" /></div>
+              <div>
+                <div class="prov-name">Inferway + Qwen Judge</div>
+                <div class="prov-role">OpenAI-compatible LLM-as-a-Judge</div>
+              </div>
+            </div>
+            <span class="prov-badge">Evaluation</span>
+          </div>
+          <ol class="prov-steps">
+            <li>Create an API key in your Inferway dashboard and add it to <code>.env</code> as <code>INFERWAY_API_KEY</code>.</li>
+            <li>Run <code>scripts/judge_eval.py</code>—it calls <code>/v1/chat/completions</code> directly with <code>temperature=0</code> and <code>max_tokens=1500</code> to handle reasoning tokens cleanly.</li>
+            <li>Override <code>--base-url</code> and <code>--judge-model</code> to swap in any OpenAI-compatible judge endpoint.</li>
+          </ol>
+          <div class="prov-env">INFERWAY_API_KEY=&lt;your-inferway-key&gt;
+# Default endpoint: https://api.inferway.ai/v1
+# Default model: qwen/qwen4-35b-a3b-uncensored</div>
+        </article>
+
+        <article class="prov-card">
+          <div class="prov-head">
+            <div class="prov-head-left">
+              <div class="prov-icon-box"><img class="prov-icon" src="assets/icons/googlegemini.svg" alt="Google Gemini" /></div>
+              <div>
+                <div class="prov-name">Google Gemini</div>
+                <div class="prov-role">Optional fallback answer generator</div>
+              </div>
+            </div>
+            <span class="prov-badge">Optional LLM</span>
+          </div>
+          <ol class="prov-steps">
+            <li>Create an API key in <strong>Google AI Studio</strong>.</li>
+            <li>Add <code>GEMINI_API_KEY</code> to <code>.env</code>.</li>
+            <li>Set <code>LLM_BACKEND=gemini</code> to force Gemini, or leave <code>LLM_BACKEND=auto</code> (tries Cloudflare → Gemini → extractive fallback).</li>
+          </ol>
+          <div class="prov-env">LLM_BACKEND=auto
+GEMINI_API_KEY=&lt;your-gemini-key&gt;
+GEMINI_MODEL=gemini-2.5-flash</div>
+        </article>
       </div>
     </section>
 

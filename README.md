@@ -7,6 +7,23 @@ Citation-grounded hybrid retrieval and question answering over telecommunication
 
 ![Telecom Standards RAG Architecture](docs/architecture.jpg)
 
+<p align="center">
+  <img src="site/assets/icons/python.svg" width="22" alt="Python" title="Python 3.13" />&nbsp;&nbsp;
+  <img src="site/assets/icons/fastapi.svg" width="22" alt="FastAPI" title="FastAPI" />&nbsp;&nbsp;
+  <img src="site/assets/icons/pydantic.svg" width="22" alt="Pydantic" title="Pydantic v2" />&nbsp;&nbsp;
+  <img src="site/assets/icons/cloudflare.svg" width="22" alt="Cloudflare" title="Cloudflare Workers AI" />&nbsp;&nbsp;
+  <img src="site/assets/icons/meta.svg" width="22" alt="Meta Llama" title="Llama 3.1 8B" />&nbsp;&nbsp;
+  <img src="site/assets/icons/qdrant.svg" width="22" alt="Qdrant" title="Qdrant" />&nbsp;&nbsp;
+  <img src="site/assets/icons/weaviate.svg" width="22" alt="Weaviate" title="Weaviate Cloud" />&nbsp;&nbsp;
+  <img src="site/assets/icons/huggingface.svg" width="22" alt="Hugging Face" title="Hugging Face" />&nbsp;&nbsp;
+  <img src="site/assets/icons/googlegemini.svg" width="22" alt="Google Gemini" title="Gemini 2.5 Flash" />&nbsp;&nbsp;
+  <img src="site/assets/icons/inferway.svg" width="22" alt="Inferway" title="Inferway Judge Gateway" />&nbsp;&nbsp;
+  <img src="site/assets/icons/qwen.svg" width="22" alt="Qwen" title="Qwen 4 35B Judge" />&nbsp;&nbsp;
+  <img src="site/assets/icons/docker.svg" width="22" alt="Docker" title="Docker" />&nbsp;&nbsp;
+  <img src="site/assets/icons/pytest.svg" width="22" alt="pytest" title="pytest" />&nbsp;&nbsp;
+  <img src="site/assets/icons/githubactions.svg" width="22" alt="GitHub Actions" title="GitHub Actions & Pages" />
+</p>
+
 ---
 
 ## Why This Pipeline Exists
@@ -128,6 +145,22 @@ WEAVIATE_URL=https://<your-cluster>.weaviate.cloud
 WEAVIATE_API_KEY=<your-api-key>
 WEAVIATE_COLLECTION=TelecomStandards
 ```
+
+---
+
+## Provider Setup Guide
+
+All keys live in your local, gitignored `.env` (never commit `.env`). Copy `.env.example` and configure only the providers you want to enable:
+
+| Icon | Provider | Role | Setup Steps | Required `.env` Variables |
+|---|---|---|---|---|
+| <img src="site/assets/icons/cloudflare.svg" width="20" alt="Cloudflare" /> | **Cloudflare Workers AI** | Default LLM (`Llama 3.1 8B`) + 768-d embeddings (`bge-base-en-v1.5`) | 1. Copy Account ID from Cloudflare Dashboard. 2. Create API Token with **Workers AI: Read & Edit**. 3. Use a fresh `QDRANT_COLLECTION` for 768-d vectors. | `LLM_BACKEND=cloudflare`, `EMBEDDING_BACKEND=cloudflare`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_MODEL`, `CLOUDFLARE_EMBEDDING_MODEL`, `CLOUDFLARE_EMBEDDING_DIM` |
+| <img src="site/assets/icons/qdrant.svg" width="20" alt="Qdrant" /> | **Qdrant** | Default vector store (local disk or remote server) | Local mode requires no keys (`storage/qdrant`). For server mode run `docker compose --profile qdrant-server up -d` or use Qdrant Cloud. | `VECTOR_BACKEND=qdrant`, `QDRANT_PATH`, `QDRANT_URL`, `QDRANT_API_KEY`, `QDRANT_COLLECTION` |
+| <img src="site/assets/icons/weaviate.svg" width="20" alt="Weaviate" /> | **Weaviate Cloud** | Optional managed vector store (BYO vectors) | 1. Create a Sandbox/Serverless cluster in Weaviate Cloud Console. 2. Copy cluster URL and Admin API key. 3. Re-ingest—collection auto-creates with `Tokenization.FIELD` metadata filters and tier-default index (`hfresh`). | `VECTOR_BACKEND=weaviate`, `WEAVIATE_URL`, `WEAVIATE_API_KEY`, `WEAVIATE_COLLECTION` |
+| <img src="site/assets/icons/huggingface.svg" width="20" alt="Hugging Face" /> | **Hugging Face** | `TSpec-LLM` / `TeleQnA` datasets + local embedding/reranker models | Create a **Read** token in Settings -> Access Tokens; pass transiently via `$env:HF_TOKEN` when downloading. Run offline afterward with `HF_HUB_OFFLINE=1`. | `EMBEDDING_BACKEND=local`, `EMBEDDING_MODEL`, `RERANKER_MODEL` |
+| <img src="site/assets/icons/inferway.svg" width="20" alt="Inferway" /> <img src="site/assets/icons/qwen.svg" width="20" alt="Qwen" /> | **Inferway + Qwen** | LLM-as-a-Judge evaluation (`qwen/qwen4-35b-a3b-uncensored`) | Create an API key in Inferway. `scripts/judge_eval.py` calls `/v1/chat/completions` with `temperature=0` and `max_tokens=1500` (fits reasoning tokens). | `INFERWAY_API_KEY` |
+| <img src="site/assets/icons/googlegemini.svg" width="20" alt="Google Gemini" /> | **Google Gemini** | Optional fallback LLM (`gemini-2.5-flash`) | Create a key in Google AI Studio. Set `LLM_BACKEND=gemini` or leave `auto` (Cloudflare -> Gemini -> extractive). | `GEMINI_API_KEY`, `GEMINI_MODEL` |
+| <img src="site/assets/icons/githubactions.svg" width="20" alt="GitHub Actions" /> | **GitHub Pages** | Auto-deployed static documentation site | Push to `main`, then enable **Settings -> Pages -> Build and deployment -> Source: GitHub Actions**. | None (uses built-in `GITHUB_TOKEN` + OIDC) |
 
 ### Running LLM-as-a-Judge
 
