@@ -1,0 +1,747 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Telecom Standards RAG — Technical Documentation</title>
+  <meta name="description" content="Citation-grounded hybrid RAG over 3GPP TS/TR specifications and 6G papers. Architecture, parsing engineering, evaluation results, and deployment guide." />
+  <style>
+    :root {
+      --bg: #ffffff;
+      --bg-subtle: #f5f5f7;
+      --bg-elev: rgba(255, 255, 255, 0.82);
+      --fg: #1d1d1f;
+      --fg-2: #515154;
+      --fg-3: #86868b;
+      --border: rgba(0, 0, 0, 0.08);
+      --border-strong: rgba(0, 0, 0, 0.14);
+      --code-bg: #f5f5f7;
+      --shadow: 0 12px 36px rgba(0, 0, 0, 0.06), 0 1px 3px rgba(0, 0, 0, 0.04);
+      --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      --mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    html[data-theme="dark"] {
+      --bg: #000000;
+      --bg-subtle: #111113;
+      --bg-elev: rgba(12, 12, 14, 0.8);
+      --fg: #f5f5f7;
+      --fg-2: #a1a1a6;
+      --fg-3: #6e6e73;
+      --border: rgba(255, 255, 255, 0.09);
+      --border-strong: rgba(255, 255, 255, 0.16);
+      --code-bg: #141416;
+      --shadow: 0 16px 44px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.3);
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: var(--font);
+      background: var(--bg);
+      color: var(--fg);
+      font-size: 16px;
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+      letter-spacing: -0.008em;
+      transition: background 0.25s var(--ease), color 0.25s var(--ease);
+    }
+
+    a { color: inherit; text-decoration: none; }
+    a.inline { text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 3px; }
+    a.inline:hover { text-decoration-color: var(--fg); }
+
+    /* Sticky frosted nav */
+    .nav {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      height: 52px;
+      background: var(--bg-elev);
+      backdrop-filter: saturate(180%) blur(20px);
+      -webkit-backdrop-filter: saturate(180%) blur(20px);
+      border-bottom: 1px solid var(--border);
+    }
+    .nav-inner {
+      max-width: 1020px;
+      height: 100%;
+      margin: 0 auto;
+      padding: 0 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .nav-brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+    .brand-mark {
+      width: 22px; height: 22px; border-radius: 6px;
+      background: var(--fg); color: var(--bg);
+      display: grid; place-items: center;
+      font-size: 10px; font-weight: 700;
+    }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      font-size: 13px;
+      color: var(--fg-2);
+    }
+    .nav-links a:hover { color: var(--fg); }
+    .icon-btn {
+      appearance: none;
+      width: 32px; height: 32px;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--fg-2);
+      cursor: pointer;
+      display: grid;
+      place-items: center;
+      transition: background 0.15s var(--ease), color 0.15s var(--ease);
+    }
+    .icon-btn:hover { background: var(--bg-subtle); color: var(--fg); }
+
+    /* Layout */
+    .wrap {
+      max-width: 1020px;
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+    .prose-col { max-width: 720px; }
+
+    /* Hero */
+    .hero {
+      padding: 88px 0 64px;
+      border-bottom: 1px solid var(--border);
+    }
+    .eyebrow {
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--fg-3);
+      margin-bottom: 16px;
+    }
+    .hero h1 {
+      margin: 0 0 18px;
+      font-size: clamp(36px, 5vw, 56px);
+      line-height: 1.07;
+      letter-spacing: -0.04em;
+      font-weight: 650;
+      max-width: 760px;
+    }
+    .hero p.lead {
+      margin: 0 0 28px;
+      font-size: 19px;
+      line-height: 1.5;
+      color: var(--fg-2);
+      max-width: 640px;
+      letter-spacing: -0.015em;
+    }
+    .actions { display: flex; flex-wrap: wrap; gap: 10px; }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 10px 18px;
+      border-radius: 999px;
+      font-size: 14px;
+      font-weight: 500;
+      border: 1px solid var(--border-strong);
+      color: var(--fg);
+      background: transparent;
+      transition: opacity 0.16s var(--ease), background 0.16s var(--ease), transform 0.16s var(--ease);
+    }
+    .btn:hover { background: var(--bg-subtle); }
+    .btn.primary { background: var(--fg); color: var(--bg); border-color: transparent; }
+    .btn.primary:hover { opacity: 0.88; background: var(--fg); }
+
+    /* KPI Strip */
+    .kpis {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 1px;
+      background: var(--border);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      overflow: hidden;
+      margin-top: 48px;
+    }
+    .kpi {
+      background: var(--bg);
+      padding: 22px 20px;
+    }
+    .kpi-num {
+      font-size: 30px;
+      font-weight: 650;
+      letter-spacing: -0.035em;
+      font-variant-numeric: tabular-nums;
+      line-height: 1.1;
+    }
+    .kpi-label {
+      margin-top: 6px;
+      font-size: 12.5px;
+      color: var(--fg-3);
+    }
+
+    /* Sections */
+    section.block {
+      padding: 72px 0;
+      border-bottom: 1px solid var(--border);
+    }
+    section.block:last-of-type { border-bottom: none; }
+    .sec-kicker {
+      font-size: 11.5px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--fg-3);
+      margin-bottom: 8px;
+    }
+    h2 {
+      margin: 0 0 14px;
+      font-size: clamp(26px, 3.2vw, 34px);
+      font-weight: 650;
+      letter-spacing: -0.03em;
+      line-height: 1.18;
+    }
+    h3 {
+      margin: 34px 0 10px;
+      font-size: 19px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+    p { margin: 0 0 16px; color: var(--fg-2); }
+    p strong { color: var(--fg); font-weight: 600; }
+
+    /* Diagram Card */
+    .diagram-frame {
+      margin-top: 28px;
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      overflow: hidden;
+      background: #f8fafc;
+      box-shadow: var(--shadow);
+    }
+    .diagram-frame img {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+    .diagram-caption {
+      font-size: 12.5px;
+      color: var(--fg-3);
+      margin-top: 12px;
+    }
+
+    /* Clean Grid Cards */
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+      margin-top: 24px;
+    }
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+      margin-top: 24px;
+    }
+    .card {
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 22px;
+    }
+    .card h4 {
+      margin: 0 0 8px;
+      font-size: 15px;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+      color: var(--fg);
+    }
+    .card p {
+      margin: 0;
+      font-size: 14px;
+      line-height: 1.55;
+      color: var(--fg-2);
+    }
+
+    /* Tables */
+    .table-wrap {
+      margin-top: 22px;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      overflow-x: auto;
+      background: var(--bg);
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13.5px;
+      min-width: 560px;
+    }
+    th, td {
+      padding: 12px 15px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+      vertical-align: top;
+    }
+    tr:last-child td { border-bottom: none; }
+    th {
+      font-size: 11.5px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--fg-3);
+      background: var(--bg-subtle);
+    }
+    td { color: var(--fg-2); }
+    td strong, td b { color: var(--fg); font-weight: 600; }
+    td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; font-family: var(--mono); font-size: 12.5px; }
+
+    /* Code */
+    code {
+      font-family: var(--mono);
+      font-size: 0.86em;
+      background: var(--code-bg);
+      padding: 2px 6px;
+      border-radius: 5px;
+      color: var(--fg);
+    }
+    pre {
+      margin: 18px 0 0;
+      padding: 16px 18px;
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow-x: auto;
+      font-family: var(--mono);
+      font-size: 12.5px;
+      line-height: 1.6;
+      color: var(--fg);
+    }
+    pre code { background: transparent; padding: 0; font-size: inherit; }
+
+    /* Callout */
+    .note {
+      margin-top: 22px;
+      padding: 15px 18px;
+      border-left: 2px solid var(--fg);
+      background: var(--bg-subtle);
+      border-radius: 0 12px 12px 0;
+      font-size: 14px;
+      color: var(--fg-2);
+    }
+    .note strong { color: var(--fg); }
+
+    /* Step list */
+    ol.steps {
+      list-style: none;
+      counter-reset: step;
+      padding: 0;
+      margin: 22px 0 0;
+      display: grid;
+      gap: 14px;
+    }
+    ol.steps li {
+      counter-increment: step;
+      display: grid;
+      grid-template-columns: 30px 1fr;
+      gap: 14px;
+      align-items: start;
+      padding: 16px 18px;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      background: var(--bg);
+    }
+    ol.steps li::before {
+      content: counter(step);
+      width: 26px; height: 26px;
+      border-radius: 999px;
+      background: var(--fg);
+      color: var(--bg);
+      font-size: 12px;
+      font-weight: 600;
+      display: grid;
+      place-items: center;
+      margin-top: 1px;
+    }
+    ol.steps li strong { display: block; color: var(--fg); margin-bottom: 3px; font-size: 14.5px; }
+    ol.steps li span { font-size: 13.5px; color: var(--fg-2); line-height: 1.5; }
+
+    footer {
+      padding: 40px 0 60px;
+      border-top: 1px solid var(--border);
+      font-size: 13px;
+      color: var(--fg-3);
+    }
+    .foot-inner {
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+
+    @media (max-width: 820px) {
+      .nav-links { display: none; }
+      .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .grid-2, .grid-3 { grid-template-columns: 1fr; }
+      .hero { padding: 56px 0 44px; }
+      section.block { padding: 52px 0; }
+    }
+  </style>
+</head>
+<body>
+  <header class="nav">
+    <div class="nav-inner">
+      <a class="nav-brand" href="#top">
+        <span class="brand-mark">TS</span>
+        <span>Telecom Standards RAG</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#architecture">Architecture</a>
+        <a href="#engineering">Engineering</a>
+        <a href="#evaluation">Evaluation</a>
+        <a href="#api">API &amp; Deploy</a>
+        <a href="#limitations">Limits</a>
+        <a href="https://github.com/Charubha/telecom-standards-rag" target="_blank" rel="noopener">GitHub ↗</a>
+      </nav>
+      <button class="icon-btn" id="themeToggle" aria-label="Toggle theme" title="Toggle theme">
+        <svg id="themeIcon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main id="top" class="wrap">
+    <!-- Hero -->
+    <section class="hero">
+      <div class="eyebrow">Open-Source Engineering Documentation</div>
+      <h1>Citation-grounded retrieval for 3GPP and 6G standards.</h1>
+      <p class="lead">
+        A Python 3.13 hybrid RAG service combining layout-aware parsing, table-preserving chunking,
+        Qdrant or Weaviate Cloud vector search, BM25 keyword fusion, Cross-Encoder reranking,
+        verified inline citations, and explicit abstention.
+      </p>
+      <div class="actions">
+        <a class="btn primary" href="#architecture">Read the architecture</a>
+        <a class="btn" href="#evaluation">View eval results</a>
+        <a class="btn" href="https://github.com/Charubha/telecom-standards-rag" target="_blank" rel="noopener">View source on GitHub ↗</a>
+      </div>
+
+      <div class="kpis" aria-label="Key evaluation metrics">
+        <div class="kpi">
+          <div class="kpi-num">4.88 / 5</div>
+          <div class="kpi-label">Avg faithfulness (LLM-as-a-Judge)</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-num">0%</div>
+          <div class="kpi-label">Hallucination rate (0 / 25)</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-num">98%</div>
+          <div class="kpi-label">Spec Recall@4 on TSpec-LLM (100 Q)</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-num">100%</div>
+          <div class="kpi-label">Out-of-corpus abstention (TeleQnA)</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Architecture -->
+    <section id="architecture" class="block">
+      <div class="prose-col">
+        <div class="sec-kicker">System Overview</div>
+        <h2>Five deterministic stages from raw spec to cited answer.</h2>
+        <p>
+          Every query passes through the same auditable pipeline. Retrieval fuses semantic embeddings with exact lexical matching before a Cross-Encoder scores candidate passages. If relevance falls below <code>MIN_RERANK_SCORE</code>, generation is bypassed completely. When an answer is produced, the LLM may only emit short source IDs (<code>[S1]</code>, <code>[S2]</code>) which are resolved and validated against actual retrieved chunks in Python.
+        </p>
+      </div>
+
+      <figure style="margin:0;">
+        <div class="diagram-frame">
+          <img src="assets/architecture.jpg" alt="Telecom Standards RAG Architecture diagram showing five stages: Data Sources, Ingestion and Chunking, Hybrid Retrieval, Generation and Safety, API and Chat UI, plus a bottom Continuous Evaluation bar." />
+        </div>
+        <figcaption class="diagram-caption">
+          Full pipeline and stack across ingestion, storage, hybrid retrieval, citation verification, API/UI delivery, and offline LLM-as-a-Judge evaluation.
+        </figcaption>
+      </figure>
+
+      <ol class="steps">
+        <li>
+          <div>
+            <strong>Data Sources</strong>
+            <span>Supports official 3GPP <code>.docx</code> and Markdown specifications (Rel-15 through Rel-18), PDF white papers such as Samsung's 6G paper, and open-source evaluation sets (<code>TSpec-LLM</code> Q-small and <code>TeleQnA</code>).</span>
+          </div>
+        </li>
+        <li>
+          <div>
+            <strong>Layout-Aware Parsing &amp; Table Chunking</strong>
+            <span><code>pymupdf4llm</code> extracts PDF tables and normalizes superscripts (<code>10^7</code>, <code>10^-7</code>). <code>python-docx</code> preserves exact reading order. <code>app/ingestion.py</code> detects ATX, Setext, and <code>Annex</code> headings, collapses Pandoc ASCII grid tables into clean single-line Markdown rows, and repeats captions and column headers in every split chunk.</span>
+          </div>
+        </li>
+        <li>
+          <div>
+            <strong>Incremental Vector + Sparse Indexing</strong>
+            <span>Each chunk receives a deterministic UUIDv5 ID derived from <code>doc_id</code>, <code>version</code>, <code>section_path</code>, and index. An atomic SHA-256 <code>IndexManifest</code> records the active vector backend, collection, embedding model, and dimension, enabling safe add/update/delete synchronization without ever wiping data on empty or unreadable folders.</span>
+          </div>
+        </li>
+        <li>
+          <div>
+            <strong>Hybrid Retrieval, Fusion &amp; Reranking</strong>
+            <span>Dense cosine search (Qdrant or Weaviate Cloud, <code>top_k_dense=12</code>) runs alongside <code>BM25Okapi</code> using a telecom-aware regex tokenizer (<code>top_k_bm25=12</code>). Reciprocal Rank Fusion merges both lists (<code>top_k_fused=16</code>, <code>RRF_K=60</code>), then <code>cross-encoder/ms-marco-MiniLM-L-6-v2</code> jointly scores the top 6 passages.</span>
+          </div>
+        </li>
+        <li>
+          <div>
+            <strong>Abstention Gate &amp; Citation Verification</strong>
+            <span>If the top reranker score is below <code>0.15</code>, the service returns an explicit abstention without calling the LLM. Otherwise, Cloudflare Llama 3.1 8B (or Gemini 2.5 Flash) answers using only numbered excerpts. Any hallucinated citation ID is stripped; if no valid citation remains, the pipeline abstains under <code>abstention-ungrounded</code>.</span>
+          </div>
+        </li>
+      </ol>
+    </section>
+
+    <!-- Engineering Deep Dive -->
+    <section id="engineering" class="block">
+      <div class="prose-col">
+        <div class="sec-kicker">Engineering Notes</div>
+        <h2>Specific failure modes encountered and how they were fixed.</h2>
+        <p>
+          General-purpose RAG tutorials gloss over the formatting quirks inside real telecom standards. Below are the four concrete bugs diagnosed directly from evaluation traces in this repo—and the exact code changes that fixed them.
+        </p>
+      </div>
+
+      <div class="grid-2">
+        <article class="card">
+          <h4>1. Pandoc ASCII grid tables dropped headers</h4>
+          <p>
+            Official <code>TSpec-LLM</code> Markdown files wrap multi-line cells inside <code>+---+</code> ASCII grids. Naive pipe-table detection sliced rows apart from headers like <code>GEO</code> vs. <code>LEO-600</code>, causing Llama 3.1 8B to abstain or guess <code>"minimal"</code> when <code>1200 km/h</code> was literally ranked #1. Flattening grid rows and repeating the <code>Table X.Y-Z:</code> caption and header eliminated the hallucination and cut chunk count by 56% (<code>7,495</code> → <code>3,273</code>).
+          </p>
+        </article>
+        <article class="card">
+          <h4>2. Non-ATX headings broke section citations</h4>
+          <p>
+            3GPP Markdown specs rely heavily on Setext headings (<code>===</code> / <code>---</code>) and standalone <code>Annex A:</code> lines. Before parsing them in <code>split_into_sections()</code>, entire annexes fell under <code>Document Overview</code> or the previous numbered clause (e.g., <code>7.5.2</code>). Adding Setext and Annex recognition restored accurate clause paths and lifted <code>TimeToTrigger</code> (<code>160 ms</code>) from missed to <code>5/5</code>.
+          </p>
+        </article>
+        <article class="card">
+          <h4>3. Wrapped LaTeX &amp; PDF superscripts</h4>
+          <p>
+            In TS 38.901, the <code>InF-SL</code> formula broke mid-brace across lines (<code>d_{2</code> | <code>D}</code>). Joining cells while inside an unclosed brace restored <code>d_{2D}</code> and flipped that question from <code>2/5</code> to <code>5/5</code>. On Samsung's 6G PDF, <code>pypdf</code> flattened <code>10^7</code> to <code>107</code>; switching to <code>pymupdf4llm</code> with HTML <code>&lt;sup&gt;</code> normalization fixed both <code>10^7</code> and <code>10^-7</code> (<code>13/13</code> manual eval).
+          </p>
+        </article>
+        <article class="card">
+          <h4>4. Weaviate Cloud tier &amp; metadata tokenization</h4>
+          <p>
+            Live CRUD testing against Weaviate Cloud surfaced two subtle requirements: the serverless cluster tier rejects explicit <code>hnsw</code> in favor of its default <code>hfresh</code> index, and default word tokenization splits <code>Rel-18</code> into <code>["rel", "18"]</code>, breaking exact equality filters. Omitting <code>vector_index_config</code> and setting <code>Tokenization.FIELD</code> on metadata properties resolved both.
+          </p>
+        </article>
+      </div>
+
+      <h3>Telecom-Aware Tokenization</h3>
+      <p class="prose-col">
+        Standard whitespace/punctuation tokenizers shatter clause numbers and protocol constants. <code>app/text_utils.py</code> keeps dotted, underscored, and hyphenated identifiers intact for both BM25 sparse search and offline tests:
+      </p>
+      <pre><code>TOKEN_RE = re.compile(r"[a-zA-Z0-9]+(?:[._-][a-zA-Z0-9]+)*")
+
+def tokenize(text: str) -> list[str]:
+    """Preserves identifiers like 38.300, rrc_inactive, fr2-2."""
+    return TOKEN_RE.findall(text.lower())</code></pre>
+
+      <h3>Tech Stack Summary</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Component</th><th>Technology</th><th>Notes</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>Runtime &amp; API</strong></td><td>Python 3.13, FastAPI, Pydantic v2</td><td>REST endpoints plus monochrome chat UI served at <code>/</code></td></tr>
+            <tr><td><strong>Parsers</strong></td><td><code>pymupdf4llm</code>, <code>python-docx</code>, <code>pypdf</code></td><td>Preserves tables, reading order, headings, superscripts</td></tr>
+            <tr><td><strong>Embeddings</strong></td><td>Cloudflare <code>@cf/baai/bge-base-en-v1.5</code> (768-d)</td><td>Optional local <code>all-MiniLM-L6-v2</code> (384-d) or offline hash embedder</td></tr>
+            <tr><td><strong>Vector Stores</strong></td><td>Qdrant (local/remote) · Weaviate Cloud</td><td>Switchable via <code>VECTOR_BACKEND=qdrant|weaviate</code></td></tr>
+            <tr><td><strong>Sparse &amp; Rerank</strong></td><td><code>BM25Okapi</code> + RRF + <code>ms-marco-MiniLM-L-6-v2</code></td><td>Defaults: dense 12, BM25 12, fused 16, final 6</td></tr>
+            <tr><td><strong>LLM Generation</strong></td><td>Cloudflare Llama 3.1 8B Fast</td><td>Optional Gemini 2.5 Flash or deterministic extractive fallback</td></tr>
+            <tr><td><strong>Judge Harness</strong></td><td>Inferway <code>qwen/qwen4-35b-a3b-uncensored</code></td><td>OpenAI-compatible endpoint, <code>temperature=0</code>, full chunk context</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Evaluation -->
+    <section id="evaluation" class="block">
+      <div class="prose-col">
+        <div class="sec-kicker">Benchmarks</div>
+        <h2>Measured before and after—on real 3GPP specs.</h2>
+        <p>
+          All primary metrics below come from indexing 20 official 3GPP Markdown specifications from <code>rasoul-nikbakht/TSpec-LLM</code> (2.83 MB total, including TR <code>36.777</code>, <code>38.811</code>, <code>38.821</code>, and <code>38.901</code>) and testing against <code>TSpec-LLM</code> Q-small plus out-of-corpus IEEE/Bluetooth/ZigBee negatives sampled from <code>netop/TeleQnA</code>.
+        </p>
+      </div>
+
+      <h3>LLM-as-a-Judge Comparison (25 Stratified Questions)</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Metric</th>
+              <th class="num">v1 (naive tables, k=4)</th>
+              <th class="num">v2 (fixed chunker, k=6)</th>
+              <th class="num">Delta</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>Indexed chunks</td><td class="num">7,495</td><td class="num"><strong>3,273</strong></td><td class="num">−56.3%</td></tr>
+            <tr><td>CPU ingestion time</td><td class="num">367 s</td><td class="num"><strong>190 s</strong></td><td class="num">1.9× faster</td></tr>
+            <tr><td>Hallucination rate</td><td class="num">4.0% (1/25)</td><td class="num"><strong>0.0% (0/25)</strong></td><td class="num">−4.0 pts</td></tr>
+            <tr><td>Avg faithfulness (1–5)</td><td class="num">4.72</td><td class="num"><strong>4.88</strong></td><td class="num">+0.16</td></tr>
+            <tr><td>Avg correctness (answerable, 1–5)</td><td class="num">3.70</td><td class="num"><strong>4.20</strong></td><td class="num">+0.50</td></tr>
+            <tr><td>False abstention rate</td><td class="num">30.0% (6/20)</td><td class="num"><strong>10.0% (2/20)</strong></td><td class="num">−20.0 pts</td></tr>
+            <tr><td>Negative abstention accuracy</td><td class="num">100.0% (5/5)</td><td class="num"><strong>100.0% (5/5)</strong></td><td class="num">0.0</td></tr>
+            <tr><td>Citation supported rate</td><td class="num">100.0% (25/25)</td><td class="num"><strong>100.0% (25/25)</strong></td><td class="num">0.0</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>Embedding Separation Sanity Check</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Backend / Model</th>
+              <th class="num">Dim</th>
+              <th class="num">Related Telecom</th>
+              <th class="num">Unrelated Query</th>
+              <th class="num">Margin</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>Local <code>all-MiniLM-L6-v2</code> (200 sampled vectors)</td><td class="num">384</td><td class="num">0.5274</td><td class="num">0.0125</td><td class="num"><strong>+0.5149</strong></td></tr>
+            <tr><td>Cloudflare <code>@cf/baai/bge-base-en-v1.5</code></td><td class="num">768</td><td class="num">0.8308</td><td class="num">0.4773</td><td class="num"><strong>+0.3535</strong></td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="grid-3">
+        <div class="card">
+          <h4>100-Q Retrieval Sweep</h4>
+          <p><code>98.0%</code> Spec Recall@4 (<code>36.777</code> 100%, <code>38.901</code> 100%, <code>38.811</code> 96%, <code>38.821</code> 96%), <code>0.950</code> MRR, and <code>20/20</code> TeleQnA negatives refused.</p>
+        </div>
+        <div class="card">
+          <h4>Samsung 6G Manual Eval</h4>
+          <p>Progressed from <code>10/13</code> (<code>pypdf</code>, no LLM) → <code>12/13</code> (Cloudflare + <code>pypdf</code>) → <strong><code>13/13</code></strong> (Cloudflare + <code>pymupdf4llm</code>).</p>
+        </div>
+        <div class="card">
+          <h4>Automated Test Suite</h4>
+          <p><strong>50 / 50 passing</strong> in ~3.2s offline via <code>pytest -q</code>, covering parsers, grid tables, incremental manifest, API security, providers, and Weaviate validation.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- API & Deploy -->
+    <section id="api" class="block">
+      <div class="prose-col">
+        <div class="sec-kicker">Running Locally</div>
+        <h2>FastAPI service, chat UI, and one-command Docker.</h2>
+        <p>
+          GitHub Pages hosts this static documentation site. To query your own documents through the live monochrome chat UI and REST API, run the Python backend locally or in Docker.
+        </p>
+      </div>
+
+      <pre><code># Install and run tests (Windows PowerShell)
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+Copy-Item .env.example .env
+pytest -q
+
+# Ingest corpus (re-run to verify incremental skip)
+python scripts/ingest_sample.py
+
+# Launch FastAPI + minimalist chat UI at http://127.0.0.1:8000/
+uvicorn app.main:app --reload</code></pre>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Endpoint</th><th>Method</th><th>Purpose</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>/</code></td><td><code>GET</code></td><td>Monochrome chat UI with light/dark mode, scope filters, source drawer, retrieval trace</td></tr>
+            <tr><td><code>/health</code></td><td><code>GET</code></td><td>Vector backend, collection, indexed counts, active LLM and embedding model</td></tr>
+            <tr><td><code>/documents</code></td><td><code>GET</code></td><td>Versioned specification inventory with chunk counts</td></tr>
+            <tr><td><code>/ingest</code></td><td><code>POST</code></td><td>Incremental sync restricted to <code>corpus_dir</code>; optional <code>X-API-Key</code> auth</td></tr>
+            <tr><td><code>/query</code></td><td><code>POST</code></td><td>Hybrid search, reranking, grounded generation, citations, and <code>retrieval_debug</code></td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>GitHub Pages Auto-Deployment</h3>
+      <p class="prose-col">
+        Every push to <code>main</code> touching <code>site/</code>, <code>docs/</code>, or <code>.github/workflows/pages.yml</code> automatically builds and publishes this site via GitHub's official Pages actions (<code>configure-pages@v5</code>, <code>upload-pages-artifact@v3</code>, <code>deploy-pages@v4</code>). In GitHub, set <strong>Settings → Pages → Source: GitHub Actions</strong> once to activate it.
+      </p>
+
+      <div class="note">
+        <strong>Security &amp; repository hygiene:</strong> API keys (<code>CLOUDFLARE_API_TOKEN</code>, <code>WEAVIATE_API_KEY</code>, <code>INFERWAY_API_KEY</code>, <code>GEMINI_API_KEY</code>), raw specification archives, local vector stores, and eval outputs are excluded in <code>.gitignore</code>. Only configuration names live in <code>.env.example</code>.
+      </div>
+    </section>
+
+    <!-- Limitations -->
+    <section id="limitations" class="block">
+      <div class="prose-col">
+        <div class="sec-kicker">Trade-offs &amp; Limits</div>
+        <h2>What is intentionally not solved yet.</h2>
+        <div class="grid-2" style="max-width:none;">
+          <div class="card">
+            <h4>No OCR on figures</h4>
+            <p>Text rendered solely inside raster images or diagrams is skipped unless <code>RapidOCR</code> is installed alongside <code>pymupdf4llm</code>.</p>
+          </div>
+          <div class="card">
+            <h4>In-memory BM25 startup</h4>
+            <p><code>rebuild_bm25_index()</code> scrolls all payloads from the vector store on startup. Fine around 10k chunks; larger corpora would need a persistent sparse index.</p>
+          </div>
+          <div class="card">
+            <h4>Single-turn retrieval</h4>
+            <p>Each query is executed independently without query rewriting, HyDE expansion, or multi-turn conversation memory.</p>
+          </div>
+          <div class="card">
+            <h4>Dense numeric reranker bias</h4>
+            <p>The two remaining false abstentions in <code>hf20_v2</code> (<code>question_16</code>, <code>question_24</code>) sit inside dense numeric tables where <code>ms-marco-MiniLM</code> prefers prose over compact rows.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="wrap">
+    <div class="foot-inner">
+      <span>Telecom Standards RAG · Documentation built for GitHub Pages</span>
+      <span><a class="inline" href="https://github.com/Charubha/telecom-standards-rag" target="_blank" rel="noopener">GitHub Repository</a> · <a class="inline" href="#top">Back to top</a></span>
+    </div>
+  </footer>
+
+  <script>
+    const root = document.documentElement;
+    const toggle = document.getElementById("themeToggle");
+    const icon = document.getElementById("themeIcon");
+    function setTheme(theme) {
+      root.setAttribute("data-theme", theme);
+      try { localStorage.setItem("docs-theme", theme); } catch {}
+      icon.innerHTML = theme === "dark"
+        ? `<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>`
+        : `<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>`;
+    }
+    const saved = (() => { try { return localStorage.getItem("docs-theme"); } catch { return null; } })();
+    setTheme(saved === "dark" ? "dark" : "light");
+    toggle.addEventListener("click", () => setTheme(root.getAttribute("data-theme") === "dark" ? "light" : "dark"));
+  </script>
+</body>
+</html>
