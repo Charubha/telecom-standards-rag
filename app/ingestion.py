@@ -14,7 +14,15 @@ from app.parsers import SUPPORTED_EXTENSIONS, extract_document_text
 from app.schemas import Chunk, DocumentMetadata
 
 HEADING_RE = re.compile(r"^(#{1,4})\s+(.+?)\s*$")
-THREE_GPP_STEM_RE = re.compile(r"^(\d{2})(\d{3})-([a-z])([0-9a-z])([0-9a-z])$", re.IGNORECASE)
+SETEXT_H1_RE = re.compile(r"^={3,}\s*$")
+SETEXT_H2_RE = re.compile(r"^-{3,}\s*$")
+ANNEX_HEADING_RE = re.compile(r"^Annex\s+[A-Z](?:\s*\([^)]+\))?\s*[:\-–].+$", re.IGNORECASE)
+TABLE_CAPTION_RE = re.compile(r"^Table\s+[A-Z0-9.\-]+\s*[:\-–]\s*.+$", re.IGNORECASE)
+GRID_BORDER_RE = re.compile(r"^\s*\+[-=+]+\+\s*$")
+GRID_HEADER_SEP_RE = re.compile(r"^\s*\+[=+]+\+\s*$")
+THREE_GPP_STEM_RE = re.compile(
+    r"^(\d{2})(\d{3})-([a-z])([0-9a-z])([0-9a-z])(?:_(\d+))?$", re.IGNORECASE
+)
 NAMESPACE_UUID = uuid.UUID("7a4b5d10-3830-4679-9abc-1234567890ef")
 
 
@@ -23,16 +31,19 @@ def _base36_digit(ch: str) -> int:
 
 
 def parse_3gpp_filename_metadata(stem: str) -> dict[str, str]:
-    """Infer doc_id, version, release, and source from 3GPP filenames like 38300-hi0."""
+    """Infer doc_id, version, release, and source from 3GPP filenames like 38300-hi0 or 36777-f00_1."""
     match = THREE_GPP_STEM_RE.match(stem.strip())
     if not match:
         return {}
-    series, spec_num, rel_ch, minor_ch, edit_ch = match.groups()
+    series, spec_num, rel_ch, minor_ch, edit_ch, part_num = match.groups()
     rel = _base36_digit(rel_ch)
     minor = _base36_digit(minor_ch)
     editorial = _base36_digit(edit_ch)
+    doc_id = f"3GPP-TS-{series}.{spec_num}"
+    if part_num:
+        doc_id = f"{doc_id}-PART{part_num}"
     return {
-        "doc_id": f"3GPP-TS-{series}.{spec_num}",
+        "doc_id": doc_id,
         "source": "3GPP",
         "version": f"{rel}.{minor}.{editorial}",
         "release": f"Rel-{rel}",
@@ -81,8 +92,30 @@ def _extract_raw_text(file_path: Path, pdf_parser: str = "pymupdf4llm") -> str:
     return extract_document_text(file_path, pdf_parser=pdf_parser)
 
 
+def _is_setext_heading(lines: list[str], idx: int) -> int | None:
+    """Detect Setext H1 (===) or H2 (---) heading at lines[idx], avoiding table rules."""
+    if idx + 1 >= len(lines):
+        return None
+    title = lines[idx].strip()
+    underline = lines[idx + 1]
+    if not title or title.startswith(("|", "+", "#", "-", ">")):
+        return None
+    if lines[idx].startswith("  ") or underline.startswith("  "):
+        return None
+    if len(title) > 140:
+        return None
+    if SETEXT_H1_RE.match(underline.strip()):
+        return 1
+    if SETEXT_H2_RE.match(underline.strip()):
+        # Ensure it's not a YAML frontmatter delimiter or standalone rule after a caption.
+        if TABLE_CAPTION_RE.match(title):
+            return None
+        return 2
+    return None
+
+
 def split_into_sections(body: str) -> list[tuple[str, str]]:
-    """Split Markdown text into (section_path, section_text) pairs using headings."""
+    """Split Markdown text into (section_path, section_text) using ATX, Setext, and Annex headings."""
     heading_stack: list[tuple[int, str]] = []
     sections: list[tuple[str, str]] = []
     current_lines: list[str] = []
@@ -94,19 +127,39 @@ def split_into_sections(body: str) -> list[tuple[str, str]]:
             sections.append((current_path, text))
         current_lines.clear()
 
-    for line in body.splitlines():
+    def push_heading(level: int, title: str) -> None:
+        nonlocal current_path
+        flush()
+        # Pop headings of equal or deeper level so breadcrumbs stay accurate.
+        while heading_stack and heading_stack[-1][0] >= level:
+            heading_stack.pop()
+        heading_stack.append((level, title))
+        current_path = " > ".join(h_title for _, h_title in heading_stack)
+
+    lines = body.splitlines()
+    idx = 0
+    while idx < len(lines):
+        line = lines[idx]
         match = HEADING_RE.match(line)
         if match:
-            flush()
-            level = len(match.group(1))
-            title = match.group(2).strip()
-            # Pop headings of equal or deeper level so breadcrumbs stay accurate.
-            while heading_stack and heading_stack[-1][0] >= level:
-                heading_stack.pop()
-            heading_stack.append((level, title))
-            current_path = " > ".join(h_title for _, h_title in heading_stack)
-        else:
-            current_lines.append(line)
+            push_heading(len(match.group(1)), match.group(2).strip())
+            idx += 1
+            continue
+
+        setext_level = _is_setext_heading(lines, idx)
+        if setext_level is not None:
+            push_heading(setext_level, line.strip())
+            idx += 2
+            continue
+
+        stripped = line.strip()
+        if ANNEX_HEADING_RE.match(stripped) and len(stripped) <= 140:
+            push_heading(1, stripped)
+            idx += 1
+            continue
+
+        current_lines.append(line)
+        idx += 1
 
     flush()
     return sections
@@ -117,27 +170,103 @@ def _is_table_line(line: str) -> bool:
     return stripped.startswith("|") and stripped.endswith("|")
 
 
-def _split_oversized_table(table_lines: list[str], max_chars: int) -> list[str]:
-    """Split a large Markdown table into chunks while repeating header + separator rows."""
-    if len(table_lines) <= 2:
-        return ["\n".join(table_lines)]
+def _is_grid_border(line: str) -> bool:
+    return bool(GRID_BORDER_RE.match(line))
 
-    header = table_lines[:2]
+
+def _collapse_grid_row(row_lines: list[str]) -> str:
+    """Merge multi-line wrapped Pandoc grid-table cells into one Markdown pipe row."""
+    if not row_lines:
+        return ""
+    split_rows = []
+    for line in row_lines:
+        stripped = line.strip()
+        if not (stripped.startswith("|") and stripped.endswith("|")):
+            continue
+        split_rows.append([cell.strip() for cell in stripped[1:-1].split("|")])
+    if not split_rows:
+        return ""
+    num_cols = max(len(r) for r in split_rows)
+    merged = [""] * num_cols
+    for row in split_rows:
+        for col_idx in range(num_cols):
+            part = row[col_idx] if col_idx < len(row) else ""
+            if part:
+                # Join LaTeX fragments tightly when inside an unclosed brace or mid-command.
+                prev = merged[col_idx]
+                in_open_brace = prev.count("{") > prev.count("}")
+                if not prev:
+                    merged[col_idx] = part
+                elif (
+                    in_open_brace
+                    or prev.endswith(("{", "_", "\\", "^"))
+                    or part.startswith(("}", "_", "^"))
+                ):
+                    merged[col_idx] = prev + part
+                else:
+                    merged[col_idx] = f"{prev} {part}"
+    return "| " + " | ".join(re.sub(r"\s+", " ", c).strip() for c in merged) + " |"
+
+
+def _parse_grid_table(block_lines: list[str]) -> list[str]:
+    """Convert a Pandoc ASCII grid table into clean single-line Markdown table rows."""
+    rows: list[str] = []
+    current_row_lines: list[str] = []
+    header_idx: Optional[int] = None
+
+    for line in block_lines:
+        if _is_grid_border(line):
+            if current_row_lines:
+                md_row = _collapse_grid_row(current_row_lines)
+                if md_row:
+                    rows.append(md_row)
+                    if GRID_HEADER_SEP_RE.match(line) and header_idx is None:
+                        header_idx = len(rows) - 1
+                current_row_lines = []
+        elif _is_table_line(line):
+            current_row_lines.append(line)
+
+    if current_row_lines:
+        md_row = _collapse_grid_row(current_row_lines)
+        if md_row:
+            rows.append(md_row)
+
+    if not rows:
+        return []
+    col_count = rows[0].count("|") - 1
+    if col_count < 1:
+        return rows
+    sep = "| " + " | ".join("---" for _ in range(col_count)) + " |"
+    # Always place a Markdown separator right after row 0 so headers repeat cleanly when split.
+    insert_at = (header_idx + 1) if header_idx is not None and header_idx == 0 else 1
+    return [rows[0], sep, *rows[insert_at:]] if insert_at == 1 else [rows[0], sep, *rows[1:]]
+
+
+def _split_oversized_table(
+    table_lines: list[str], max_chars: int, caption: str = ""
+) -> list[str]:
+    """Split a large Markdown table into chunks while repeating caption + header + separator."""
+    if len(table_lines) <= 2:
+        text = "\n".join(table_lines)
+        return [f"{caption}\n{text}" if caption else text]
+
+    header = ([caption] if caption else []) + table_lines[:2]
     header_text = "\n".join(header)
     chunks: list[str] = []
     current = list(header)
     current_len = len(header_text)
+    min_rows = len(header)
 
     for row in table_lines[2:]:
         added = len(row) + 1
-        if len(current) > 2 and current_len + added > max_chars:
+        if len(current) > min_rows and current_len + added > max_chars:
             chunks.append("\n".join(current))
             current = list(header)
             current_len = len(header_text)
         current.append(row)
         current_len += added
 
-    if len(current) > 2:
+    if len(current) > min_rows:
         chunks.append("\n".join(current))
     return chunks
 
@@ -177,41 +306,93 @@ def _chunk_prose(text: str, max_chars: int, overlap_chars: int) -> list[str]:
     return chunks
 
 
+def _extract_table_caption(prose_block: list[str]) -> tuple[list[str], str]:
+    """Pop a trailing 'Table X.Y-Z: ...' caption line so it stays attached to the table."""
+    trimmed = list(prose_block)
+    while trimmed and not trimmed[-1].strip():
+        trimmed.pop()
+    if trimmed and TABLE_CAPTION_RE.match(trimmed[-1].strip()):
+        caption = trimmed.pop().strip()
+        return trimmed, caption
+    return prose_block, ""
+
+
 def chunk_section_text(
     text: str, max_chars: int = 900, overlap_chars: int = 120
 ) -> list[str]:
-    """Split a section into overlapping chunks while keeping Markdown tables intact."""
+    """Split a section into overlapping chunks while keeping Markdown & Pandoc grid tables intact."""
     cleaned = text.strip()
     if not cleaned:
         return []
-    if len(cleaned) <= max_chars:
-        return [cleaned]
 
     lines = cleaned.splitlines()
-    if not any(_is_table_line(line) for line in lines):
-        return _chunk_prose(cleaned, max_chars=max_chars, overlap_chars=overlap_chars)
+    has_grid = any(_is_grid_border(line) for line in lines)
+    has_pipe = any(_is_table_line(line) for line in lines)
+    if not has_grid and not has_pipe:
+        return (
+            [cleaned]
+            if len(cleaned) <= max_chars
+            else _chunk_prose(cleaned, max_chars=max_chars, overlap_chars=overlap_chars)
+        )
 
-    # Split into contiguous prose and Markdown table blocks so tables keep their headers.
-    blocks: list[tuple[bool, list[str]]] = []
-    for line in lines:
-        is_tbl = _is_table_line(line)
-        if blocks and blocks[-1][0] == is_tbl:
-            blocks[-1][1].append(line)
+    if not has_grid and len(cleaned) <= max_chars:
+        return [cleaned]
+
+    # Segment into contiguous ("prose" | "grid" | "pipe") blocks.
+    blocks: list[tuple[str, list[str]]] = []
+    idx = 0
+    while idx < len(lines):
+        line = lines[idx]
+        if _is_grid_border(line):
+            grid_lines = [line]
+            idx += 1
+            while idx < len(lines) and (_is_grid_border(lines[idx]) or _is_table_line(lines[idx])):
+                grid_lines.append(lines[idx])
+                idx += 1
+            blocks.append(("grid", grid_lines))
+        elif _is_table_line(line):
+            pipe_lines = [line]
+            idx += 1
+            while idx < len(lines) and _is_table_line(lines[idx]):
+                pipe_lines.append(lines[idx])
+                idx += 1
+            blocks.append(("pipe", pipe_lines))
         else:
-            blocks.append((is_tbl, [line]))
+            if blocks and blocks[-1][0] == "prose":
+                blocks[-1][1].append(line)
+            else:
+                blocks.append(("prose", [line]))
+            idx += 1
 
     chunks: list[str] = []
-    for is_tbl, block_lines in blocks:
-        block_text = "\n".join(block_lines).strip()
-        if not block_text:
+    pending_caption = ""
+    for btype, block_lines in blocks:
+        if btype == "prose":
+            remaining, caption = _extract_table_caption(block_lines)
+            pending_caption = caption
+            block_text = "\n".join(remaining).strip()
+            if block_text:
+                chunks.extend(
+                    _chunk_prose(block_text, max_chars=max_chars, overlap_chars=overlap_chars)
+                )
             continue
-        if is_tbl:
-            if len(block_text) <= max_chars:
-                chunks.append(block_text)
-            else:
-                chunks.extend(_split_oversized_table(block_lines, max_chars=max_chars))
+
+        table_lines = _parse_grid_table(block_lines) if btype == "grid" else block_lines
+        if not table_lines:
+            pending_caption = ""
+            continue
+        table_text = "\n".join(table_lines).strip()
+        full_table = f"{pending_caption}\n{table_text}" if pending_caption else table_text
+        if len(full_table) <= max_chars:
+            chunks.append(full_table)
         else:
-            chunks.extend(_chunk_prose(block_text, max_chars=max_chars, overlap_chars=overlap_chars))
+            chunks.extend(
+                _split_oversized_table(table_lines, max_chars=max_chars, caption=pending_caption)
+            )
+        pending_caption = ""
+
+    if pending_caption:
+        chunks.append(pending_caption)
     return chunks
 
 

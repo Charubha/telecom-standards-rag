@@ -33,14 +33,29 @@ class RAGPipeline:
             if self.config.use_offline_embedder
             else self.config.embedding_backend.lower()
         )
-        qdrant_url = self.config.qdrant_url.strip().rstrip("/")
-        self.index_target: dict[str, object] = {
-            "qdrant_target": qdrant_url if qdrant_url else str(self.config.qdrant_path.resolve()),
-            "collection": self.config.qdrant_collection,
-            "embedding_backend": resolved_embed_backend,
-            "embedding_model": self.embedder.model_name,
-            "embedding_dim": self.embedder.dimension,
-        }
+        vector_backend = self.config.vector_backend.lower().strip() or "qdrant"
+        if vector_backend == "weaviate":
+            from app.vector_store import normalize_weaviate_url
+
+            target_uri = normalize_weaviate_url(self.config.weaviate_url)
+            target_collection = self.config.weaviate_collection.strip() or "TelecomStandards"
+            self.index_target: dict[str, object] = {
+                "vector_backend": "weaviate",
+                "weaviate_url": target_uri,
+                "collection": target_collection,
+                "embedding_backend": resolved_embed_backend,
+                "embedding_model": self.embedder.model_name,
+                "embedding_dim": self.embedder.dimension,
+            }
+        else:
+            qdrant_url = self.config.qdrant_url.strip().rstrip("/")
+            self.index_target = {
+                "qdrant_target": qdrant_url if qdrant_url else str(self.config.qdrant_path.resolve()),
+                "collection": self.config.qdrant_collection,
+                "embedding_backend": resolved_embed_backend,
+                "embedding_model": self.embedder.model_name,
+                "embedding_dim": self.embedder.dimension,
+            }
         self.manifest = IndexManifest(
             self.config.index_manifest_path,
             expected_target=self.index_target,
@@ -57,6 +72,10 @@ class RAGPipeline:
             rrf_k=self.config.rrf_k,
             qdrant_url=self.config.qdrant_url,
             qdrant_api_key=self.config.qdrant_api_key,
+            vector_backend=vector_backend,
+            weaviate_url=self.config.weaviate_url,
+            weaviate_api_key=self.config.weaviate_api_key,
+            weaviate_collection=self.config.weaviate_collection,
         )
 
     def ingest(

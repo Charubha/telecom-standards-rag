@@ -11,13 +11,19 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    # Paths & Qdrant connection
+    # Paths & Vector Store backend ("qdrant" or "weaviate")
+    vector_backend: str = "qdrant"
     corpus_dir: Path = Path("data/corpus")
     qdrant_path: Path = Path("storage/qdrant")
     qdrant_url: str = ""
     qdrant_api_key: str = ""
     index_manifest_path: Path = Path("storage/index_manifest.json")
     qdrant_collection: str = "telecom_standards"
+
+    # Weaviate Cloud settings (used when VECTOR_BACKEND=weaviate)
+    weaviate_url: str = ""
+    weaviate_api_key: str = ""
+    weaviate_collection: str = "TelecomStandards"
 
     # Chunking & parsing
     max_chunk_chars: int = 900
@@ -34,10 +40,10 @@ class Settings(BaseSettings):
     offline_embedding_dim: int = 384
 
     # Hybrid retrieval & abstention
-    top_k_dense: int = 8
-    top_k_bm25: int = 8
-    top_k_fused: int = 10
-    top_k_final: int = 4
+    top_k_dense: int = 12
+    top_k_bm25: int = 12
+    top_k_fused: int = 16
+    top_k_final: int = 6
     rrf_k: int = 60
     min_rerank_score: float = 0.15
 

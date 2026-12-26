@@ -12,6 +12,7 @@ from rank_bm25 import BM25Okapi
 from app.embeddings import Embedder
 from app.schemas import Chunk, RetrievedChunk
 from app.text_utils import TOKEN_RE, tokenize
+from app.vector_store import WeaviateVectorStore
 
 
 def sigmoid(x: float) -> float:
@@ -143,23 +144,43 @@ class HybridRetriever:
         rrf_k: int = 60,
         qdrant_url: str = "",
         qdrant_api_key: str = "",
+        vector_backend: str = "qdrant",
+        weaviate_url: str = "",
+        weaviate_api_key: str = "",
+        weaviate_collection: str = "TelecomStandards",
     ) -> None:
+        self.vector_backend = vector_backend.lower().strip() or "qdrant"
         self.qdrant_path = qdrant_path
         self.qdrant_url = qdrant_url.strip()
         self.collection_name = collection_name
         self.embedder = embedder
         self.reranker = reranker
         self.rrf_k = rrf_k
+        self.client: Optional[QdrantClient] = None
+        self.weaviate_store: Optional[WeaviateVectorStore] = None
 
-        if self.qdrant_url:
-            self.client = QdrantClient(
-                url=self.qdrant_url,
-                api_key=qdrant_api_key.strip() or None,
+        if self.vector_backend == "weaviate":
+            self.weaviate_store = WeaviateVectorStore(
+                cluster_url=weaviate_url,
+                api_key=weaviate_api_key,
+                collection_name=weaviate_collection,
+                vector_dim=self.embedder.dimension,
             )
+            self.collection_name = self.weaviate_store.collection_name
+        elif self.vector_backend == "qdrant":
+            if self.qdrant_url:
+                self.client = QdrantClient(
+                    url=self.qdrant_url,
+                    api_key=qdrant_api_key.strip() or None,
+                )
+            else:
+                self.qdrant_path.mkdir(parents=True, exist_ok=True)
+                self.client = QdrantClient(path=str(self.qdrant_path))
+            self._ensure_collection()
         else:
-            self.qdrant_path.mkdir(parents=True, exist_ok=True)
-            self.client = QdrantClient(path=str(self.qdrant_path))
-        self._ensure_collection()
+            raise ValueError(
+                f"Invalid VECTOR_BACKEND '{vector_backend}'. Expected one of: qdrant, weaviate."
+            )
 
         self._chunks: list[Chunk] = []
         self._bm25: Optional[BM25Okapi] = None
@@ -196,12 +217,19 @@ class HybridRetriever:
                 )
 
     def count_chunks(self) -> int:
+        if self.weaviate_store is not None:
+            return self.weaviate_store.count_chunks()
+        assert self.client is not None
         info = self.client.get_collection(self.collection_name)
         return int(info.points_count or 0)
 
     def delete_chunk_ids(self, chunk_ids: list[str]) -> None:
         if not chunk_ids:
             return
+        if self.weaviate_store is not None:
+            self.weaviate_store.delete_chunk_ids(chunk_ids)
+            return
+        assert self.client is not None
         self.client.delete(
             collection_name=self.collection_name,
             points_selector=models.PointIdsList(points=chunk_ids),
@@ -214,6 +242,10 @@ class HybridRetriever:
         for start in range(0, len(chunks), step):
             batch = chunks[start : start + step]
             vectors = self.embedder.embed_texts([c.text for c in batch])
+            if self.weaviate_store is not None:
+                self.weaviate_store.upsert_chunks(batch, vectors)
+                continue
+            assert self.client is not None
             points = [
                 models.PointStruct(
                     id=chunk.chunk_id,
@@ -225,22 +257,26 @@ class HybridRetriever:
             self.client.upsert(collection_name=self.collection_name, points=points)
 
     def rebuild_bm25_index(self) -> None:
-        """Load all chunk payloads from Qdrant so BM25 stays synchronized on restart."""
-        all_chunks: list[Chunk] = []
-        offset = None
-        while True:
-            records, offset = self.client.scroll(
-                collection_name=self.collection_name,
-                limit=256,
-                offset=offset,
-                with_payload=True,
-                with_vectors=False,
-            )
-            for record in records:
-                if record.payload:
-                    all_chunks.append(Chunk(**record.payload))
-            if offset is None:
-                break
+        """Load all chunk payloads from the vector store so BM25 stays synchronized on restart."""
+        if self.weaviate_store is not None:
+            all_chunks = self.weaviate_store.scroll_all_chunks()
+        else:
+            assert self.client is not None
+            all_chunks = []
+            offset = None
+            while True:
+                records, offset = self.client.scroll(
+                    collection_name=self.collection_name,
+                    limit=256,
+                    offset=offset,
+                    with_payload=True,
+                    with_vectors=False,
+                )
+                for record in records:
+                    if record.payload:
+                        all_chunks.append(Chunk(**record.payload))
+                if offset is None:
+                    break
 
         self._chunks = all_chunks
         if all_chunks:
@@ -258,6 +294,15 @@ class HybridRetriever:
         release: Optional[str] = None,
     ) -> list[Chunk]:
         query_vec = self.embedder.embed_texts([query])[0]
+        if self.weaviate_store is not None:
+            return self.weaviate_store.dense_search(
+                query_vec=query_vec,
+                top_k=top_k,
+                doc_id=doc_id,
+                version=version,
+                release=release,
+            )
+        assert self.client is not None
         q_filter = _build_qdrant_filter(doc_id=doc_id, version=version, release=release)
         response = self.client.query_points(
             collection_name=self.collection_name,
@@ -327,4 +372,7 @@ class HybridRetriever:
         return fused[:top_k_final]
 
     def close(self) -> None:
-        self.client.close()
+        if self.weaviate_store is not None:
+            self.weaviate_store.close()
+        elif self.client is not None:
+            self.client.close()

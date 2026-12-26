@@ -125,3 +125,63 @@ def test_manifest_atomic_save_leaves_no_tmp_file(tmp_path):
 
     assert manifest_path.exists()
     assert not manifest_path.with_suffix(".json.tmp").exists()
+
+
+def test_parse_3gpp_filename_metadata_supports_part_suffix():
+    from app.ingestion import parse_3gpp_filename_metadata
+
+    m1 = parse_3gpp_filename_metadata("36777-f00_1")
+    assert m1 == {
+        "doc_id": "3GPP-TS-36.777-PART1",
+        "source": "3GPP",
+        "version": "15.0.0",
+        "release": "Rel-15",
+    }
+    m2 = parse_3gpp_filename_metadata("36777-f00_2")
+    assert m2["doc_id"] == "3GPP-TS-36.777-PART2"
+
+
+def test_split_into_sections_handles_setext_and_annex_headings():
+    md = (
+        "4 NTN Overview\n"
+        "==============\n\n"
+        "Intro paragraph.\n\n"
+        "4.1 Platforms\n"
+        "-------------\n\n"
+        "GEO and LEO.\n\n"
+        "Annex A: Evaluation assumptions\n\n"
+        "Table A.2.1-1: Mobility Evaluation Parameters\n"
+        "Body text."
+    )
+    sections = split_into_sections(md)
+    assert [path for path, _ in sections] == [
+        "4 NTN Overview",
+        "4 NTN Overview > 4.1 Platforms",
+        "Annex A: Evaluation assumptions",
+    ]
+
+
+def test_chunk_section_text_normalizes_and_repeats_grid_table_header():
+    text = (
+        "Intro before table.\n\n"
+        "Table A.2.1-1: Mobility Evaluation Parameters\n\n"
+        "+---------------+----------------------+---------+\n"
+        "| Parameter     | Description          | Value   |\n"
+        "+===============+======================+=========+\n"
+        "| TimeToTrigger | Time to trigger a    | 160 ms  |\n"
+        "|               | measurement report   |         |\n"
+        "+---------------+----------------------+---------+\n"
+        "| FormulaRow    | $exp(-d_{2           | fast    |\n"
+        "|               | D}/k_{\\text{sub}})$ |         |\n"
+        "+---------------+----------------------+---------+\n"
+        "| A3Offset      | Offset between cells | 2 dB    |\n"
+        "+---------------+----------------------+---------+\n"
+    )
+    chunks = chunk_section_text(text, max_chars=220, overlap_chars=40)
+    table_chunks = [c for c in chunks if c.startswith("Table A.2.1-1:")]
+    assert len(table_chunks) >= 2
+    for tc in table_chunks:
+        assert "| Parameter | Description | Value |" in tc
+    joined = "\n".join(table_chunks)
+    assert "Time to trigger a measurement report | 160 ms" in joined
+    assert "$exp(-d_{2D}/k_{\\text{sub}})$" in joined

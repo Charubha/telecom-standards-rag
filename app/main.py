@@ -8,13 +8,16 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import FastAPI, Header, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.cloudflare import CloudflareAPIError
 from app.config import Settings, settings
 from app.pipeline import RAGPipeline
 from app.schemas import IngestRequest, IngestResponse, QueryRequest, QueryResponse
 from app.text_utils import resolve_llm_backend
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 
 def create_app(custom_settings: Optional[Settings] = None) -> FastAPI:
@@ -46,6 +49,13 @@ def create_app(custom_settings: Optional[Settings] = None) -> FastAPI:
     def get_pipeline() -> RAGPipeline:
         return app.state.pipeline
 
+    if STATIC_DIR.exists():
+        app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+    @app.get("/", include_in_schema=False)
+    def chat_ui() -> FileResponse:
+        return FileResponse(STATIC_DIR / "index.html")
+
     @app.get("/health")
     def health() -> dict:
         pipeline = get_pipeline()
@@ -61,10 +71,17 @@ def create_app(custom_settings: Optional[Settings] = None) -> FastAPI:
             if active_settings.use_offline_embedder
             else active_settings.embedding_backend.lower().strip()
         )
+        vector_backend = active_settings.vector_backend.lower().strip() or "qdrant"
+        store_mode = (
+            "weaviate-cloud"
+            if vector_backend == "weaviate"
+            else ("remote" if active_settings.qdrant_url.strip() else "local")
+        )
         return {
             "status": "ok",
-            "collection": active_settings.qdrant_collection,
-            "qdrant_mode": "remote" if active_settings.qdrant_url.strip() else "local",
+            "vector_backend": vector_backend,
+            "collection": pipeline.retriever.collection_name,
+            "qdrant_mode": store_mode,
             "indexed_chunks": pipeline.retriever.count_chunks(),
             "indexed_documents": len(pipeline.manifest.entries),
             "llm_backend": active_llm,

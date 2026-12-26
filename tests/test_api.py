@@ -26,6 +26,10 @@ def _make_test_settings(tmp_path: Path) -> Settings:
 def test_ingest_incremental_and_query_flow(tmp_path: Path):
     app = create_app(_make_test_settings(tmp_path))
     with TestClient(app) as client:
+        ui = client.get("/")
+        assert ui.status_code == 200
+        assert "Standards — Research Assistant" in ui.text
+
         health = client.get("/health")
         assert health.status_code == 200
         assert health.json()["indexed_chunks"] == 0
